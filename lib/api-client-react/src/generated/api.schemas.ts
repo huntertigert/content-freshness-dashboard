@@ -34,6 +34,14 @@ export type PageFreshnessSemrushKeywordListItem = {
   kd: number;
 };
 
+export type PageFreshnessGscKeywordListItem = {
+  keyword: string;
+  clicks: number;
+  impressions: number;
+  position: number;
+  ctr: number;
+};
+
 export type PageFreshnessWorkflowStatus =
   | (typeof PageFreshnessWorkflowStatus)[keyof typeof PageFreshnessWorkflowStatus]
   | null;
@@ -42,6 +50,15 @@ export const PageFreshnessWorkflowStatus = {
   queued: "queued",
   in_progress: "in_progress",
   refreshed: "refreshed",
+} as const;
+
+export type PageFreshnessPruneSuggestedAction =
+  | (typeof PageFreshnessPruneSuggestedAction)[keyof typeof PageFreshnessPruneSuggestedAction]
+  | null;
+
+export const PageFreshnessPruneSuggestedAction = {
+  redirect: "redirect",
+  delete: "delete",
 } as const;
 
 export interface PageFreshness {
@@ -67,9 +84,19 @@ export interface PageFreshness {
   semrushVolume?: number | null;
   semrushKd?: number | null;
   semrushKeywordList?: PageFreshnessSemrushKeywordListItem[] | null;
+  gscTopKeyword?: string | null;
+  gscTopPosition?: number | null;
+  gscTopClicks?: number | null;
+  gscKeywordList?: PageFreshnessGscKeywordListItem[] | null;
+  gscLastSync?: string | null;
   priorityScore: number;
   refreshRecommendations: string[];
   workflowStatus?: PageFreshnessWorkflowStatus;
+  reviewedAt: string | null;
+  nextReviewAt: string | null;
+  pruneCandidate: boolean;
+  pruneReason?: string | null;
+  pruneSuggestedAction?: PageFreshnessPruneSuggestedAction;
 }
 
 export interface CreatePageInput {
@@ -148,11 +175,48 @@ export const BatchStatusInputStatus = {
 export interface BatchStatusInput {
   ids: number[];
   status: BatchStatusInputStatus;
+  /** Calendar date the selected pages were reviewed, required when status is refreshed. */
+  reviewedOn?: string;
 }
 
 export interface BatchStatusResult {
   updated: number;
   status: string | null;
+}
+
+export interface PageNextReviewInput {
+  nextReviewOn: string;
+}
+
+export interface PageNextReviewResult {
+  id: number;
+  nextReviewAt: string;
+}
+
+export interface PageReviewedInput {
+  reviewedOn: string;
+}
+
+export interface PageReviewedResult {
+  id: number;
+  reviewedAt: string;
+  nextReviewAt: string;
+}
+
+export type RescoreAiInputDateFilter =
+  (typeof RescoreAiInputDateFilter)[keyof typeof RescoreAiInputDateFilter];
+
+export const RescoreAiInputDateFilter = {
+  "1m": "1m",
+  "3m": "3m",
+  "6m": "6m",
+  "1y": "1y",
+  "15y": "1.5y",
+  "2y": "2y",
+} as const;
+
+export interface RescoreAiInput {
+  dateFilter?: RescoreAiInputDateFilter;
 }
 
 export interface SemrushUploadResult {
@@ -162,18 +226,30 @@ export interface SemrushUploadResult {
   errors: string[];
 }
 
-export type RescoreAiBodyDateFilter =
-  (typeof RescoreAiBodyDateFilter)[keyof typeof RescoreAiBodyDateFilter];
+export interface MonthlyRefreshInput {
+  /** SEMrush Organic Positions CSV (optional) */
+  semrushCsv?: string;
+  /** Google Search Console "Pages" CSV export (optional) */
+  gscCsv?: string;
+}
 
-export const RescoreAiBodyDateFilter = {
-  "1m": "1m",
-  "3m": "3m",
-  "6m": "6m",
-  "1y": "1y",
-  "15y": "1.5y",
-  "2y": "2y",
-} as const;
+export interface GscCsvResult {
+  matched: number;
+  skipped: number;
+  errors: string[];
+}
 
-export type RescoreAiBody = {
-  dateFilter?: RescoreAiBodyDateFilter;
-};
+export interface SitemapStepResult {
+  success: boolean;
+  message: string;
+  upserted: number;
+  errors: string[];
+}
+
+export interface MonthlyRefreshResult {
+  success: boolean;
+  message: string;
+  sitemap: SitemapStepResult;
+  semrush: SemrushUploadResult;
+  gsc: GscCsvResult;
+}

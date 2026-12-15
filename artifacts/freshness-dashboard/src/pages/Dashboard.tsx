@@ -1,26 +1,63 @@
 import React, { useState, useMemo } from 'react';
 import { motion } from 'framer-motion';
-import { Layers, FileWarning, CheckCircle, Sparkles, Plus, Wifi, WifiOff, RefreshCw, LogOut } from 'lucide-react';
+import { Layers, FileWarning, CheckCircle, Sparkles, RefreshCw, LogOut, Type } from 'lucide-react';
 import { useUser, useClerk } from '@clerk/react';
+import { useQueryClient } from '@tanstack/react-query';
+import { getGetPagesQueryKey, getGetStatsQueryKey } from '@workspace/api-client-react';
 import { useDashboardData } from '@/hooks/use-dashboard';
-import { useSettings, useSyncActions } from '@/hooks/use-sync';
+import { useSettings } from '@/hooks/use-sync';
+import { useToast } from '@/hooks/use-toast';
 import { StatCard } from '@/components/StatCard';
 import { FreshnessLoop } from '@/components/FreshnessLoop';
 import { DataTable, filterByContentType, type ContentType } from '@/components/DataTable';
 import { CsvUploadModal } from '@/components/CsvUploadModal';
-import { ConnectModal } from '@/components/ConnectModal';
+import { LoadingScreen } from '@/components/LoadingScreen';
 import { cn } from '@/lib/utils';
+
+const ADMIN_EMAILS = (import.meta.env.VITE_ADMIN_EMAILS ?? 'hunter.tigert@alkami.com')
+  .split(',')
+  .map((e: string) => e.trim().toLowerCase())
+  .filter(Boolean);
 
 export default function Dashboard() {
   const { pages, stats, isLoading } = useDashboardData();
-  const { settings, syncStatus } = useSettings();
-  const { syncSitemap, syncGsc } = useSyncActions();
+  const { syncStatus } = useSettings();
   const { user } = useUser();
   const { signOut } = useClerk();
+  const queryClient = useQueryClient();
+  const { toast } = useToast();
+
+  const currentEmail = user?.primaryEmailAddress?.emailAddress?.toLowerCase();
+  const isAdmin = !!currentEmail && ADMIN_EMAILS.includes(currentEmail);
 
   const [isUploadModalOpen, setIsUploadModalOpen] = useState(false);
-  const [isConnectModalOpen, setIsConnectModalOpen] = useState(false);
   const [contentType, setContentType] = useState<ContentType>('blog');
+  const [isFixingTitles, setIsFixingTitles] = useState(false);
+
+  const handleFixTitles = async () => {
+    if (!isAdmin) return;
+    setIsFixingTitles(true);
+    try {
+      const res = await fetch(`${import.meta.env.BASE_URL}api/sync/fix-titles`, { method: 'POST' });
+      const data = await res.json();
+      toast({
+        title: data.success ? 'Titles Fixed' : 'Fix Titles Issue',
+        description: data.message,
+        variant: data.success ? 'default' : 'destructive',
+      });
+      queryClient.invalidateQueries({ queryKey: getGetPagesQueryKey() });
+      queryClient.invalidateQueries({ queryKey: getGetStatsQueryKey() });
+    } catch (err: any) {
+      toast({ title: 'Fix Titles Failed', description: err?.message || 'Network error', variant: 'destructive' });
+    } finally {
+      setIsFixingTitles(false);
+    }
+  };
+
+  const untitledCount = useMemo(
+    () => pages.filter(p => !p.title || p.title.trim() === '').length,
+    [pages]
+  );
 
   const filteredPages = useMemo(() => filterByContentType(pages, contentType), [pages, contentType]);
 
@@ -40,24 +77,13 @@ export default function Dashboard() {
     };
   }, [filteredPages]);
 
-  const isConnected = syncStatus?.sitemapConfigured || syncStatus?.gscConfigured
-    || settings?.sitemapUrl || settings?.gscHasCredentials;
-  const isSyncing = syncSitemap.isPending || syncGsc.isPending;
-
-  const handleQuickSync = () => {
-    if (syncStatus?.sitemapConfigured || settings?.sitemapUrl) syncSitemap.mutate({});
-    if ((syncStatus?.gscConfigured || settings?.gscHasCredentials) && !syncSitemap.isPending) syncGsc.mutate({});
-  };
+  const lastRefresh = syncStatus?.lastSitemapSync ? new Date(syncStatus.lastSitemapSync) : null;
+  const lastRefreshLabel = lastRefresh
+    ? lastRefresh.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })
+    : null;
 
   if (isLoading) {
-    return (
-      <div className="min-h-screen flex items-center justify-center">
-        <div className="flex flex-col items-center gap-4">
-          <div className="w-12 h-12 border-4 border-primary/20 border-t-primary rounded-full animate-spin" />
-          <p className="text-muted-foreground font-medium animate-pulse">Loading dashboard data...</p>
-        </div>
-      </div>
-    );
+    return <LoadingScreen />;
   }
 
   const safeStats = filteredStats;
@@ -80,31 +106,33 @@ export default function Dashboard() {
             animate={{ opacity: 1, x: 0 }}
             className="flex flex-col"
           >
-            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-primary/10 border border-primary/20 text-primary text-xs font-semibold mb-4 w-max">
-              <span className="w-2 h-2 rounded-full bg-primary animate-pulse" />
-              Live Tracking Active
-            </div>
             <h1 className="text-4xl md:text-5xl font-display font-extrabold tracking-tight text-foreground bg-clip-text text-transparent bg-gradient-to-r from-white via-white to-gray-500">
               Content Freshness
             </h1>
             <p className="text-muted-foreground mt-2 text-lg max-w-xl">
               Monitor content decay, prioritize updates, and optimize your pages for AI Search Generation (GEO).
             </p>
-            <div className="mt-4 flex items-center gap-5 text-xs text-muted-foreground/70">
+            <div className="mt-4 flex items-center gap-5 text-xs text-muted-foreground/70 flex-wrap">
               <div className="flex items-center gap-1.5">
                 <span className="flex items-center justify-center w-4 h-4 rounded-full bg-primary/15 text-primary text-[9px] font-bold shrink-0">1</span>
-                <span>Set up <span className="text-foreground/80 font-medium">Connected</span> with your sitemap + GSC URL</span>
+                <span>Export this month's <span className="text-foreground/80 font-medium">SEMrush</span> and <span className="text-foreground/80 font-medium">GSC</span> CSVs</span>
               </div>
               <div className="w-4 h-px bg-white/10" />
               <div className="flex items-center gap-1.5">
                 <span className="flex items-center justify-center w-4 h-4 rounded-full bg-primary/15 text-primary text-[9px] font-bold shrink-0">2</span>
-                <span>Click <span className="text-foreground/80 font-medium">Import CSV</span> or <span className="text-foreground/80 font-medium">Sync Now</span></span>
+                <span>Click <span className="text-foreground/80 font-medium">Monthly Refresh</span> and drop them in</span>
               </div>
               <div className="w-4 h-px bg-white/10" />
               <div className="flex items-center gap-1.5">
                 <span className="flex items-center justify-center w-4 h-4 rounded-full bg-primary/15 text-primary text-[9px] font-bold shrink-0">3</span>
                 <span>Review scores and triage</span>
               </div>
+              {lastRefreshLabel && (
+                <>
+                  <div className="w-4 h-px bg-white/10" />
+                  <span className="text-foreground/60">Last refresh: <span className="text-foreground/80 font-medium">{lastRefreshLabel}</span></span>
+                </>
+              )}
             </div>
           </motion.div>
 
@@ -113,38 +141,27 @@ export default function Dashboard() {
             animate={{ opacity: 1, scale: 1 }}
             className="flex items-center gap-2 flex-wrap"
           >
-            {/* Connection status + quick sync */}
-            <button
-              onClick={() => setIsConnectModalOpen(true)}
-              className={cn(
-                "flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-semibold border transition-all",
-                isConnected
-                  ? "bg-green-500/10 border-green-500/20 text-green-400 hover:bg-green-500/15"
-                  : "bg-white/5 border-white/10 text-muted-foreground hover:bg-white/10 hover:text-foreground"
-              )}
-            >
-              {isConnected ? <Wifi size={15} /> : <WifiOff size={15} />}
-              {isConnected ? "Connected" : "Connect Site"}
-            </button>
-
-            {isConnected && (
+            {isAdmin && untitledCount > 0 && (
               <button
-                onClick={handleQuickSync}
-                disabled={isSyncing}
-                className="flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-semibold bg-white/5 border border-white/10 text-muted-foreground hover:bg-white/10 hover:text-foreground transition-all disabled:opacity-50"
+                onClick={handleFixTitles}
+                disabled={isFixingTitles}
+                className="flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-semibold bg-amber-500/10 border border-amber-500/20 text-amber-300 hover:bg-amber-500/15 transition-all disabled:opacity-50"
+                title={`${untitledCount} pages have no title. Click to scrape them.`}
               >
-                <RefreshCw size={15} className={cn(isSyncing && "animate-spin")} />
-                {isSyncing ? "Syncing..." : "Sync Now"}
+                <Type size={15} className={cn(isFixingTitles && "animate-pulse")} />
+                {isFixingTitles ? "Fixing..." : `Fix Titles (${untitledCount})`}
               </button>
             )}
 
-            <button
-              onClick={() => setIsUploadModalOpen(true)}
-              className="flex items-center gap-2 px-6 py-3 rounded-xl font-semibold bg-white text-black hover:bg-gray-200 transition-all shadow-lg hover:shadow-xl hover:-translate-y-0.5 active:translate-y-0"
-            >
-              <Plus size={18} />
-              Import CSV
-            </button>
+            {isAdmin && (
+              <button
+                onClick={() => setIsUploadModalOpen(true)}
+                className="flex items-center gap-2 px-6 py-3 rounded-xl font-semibold bg-white text-black hover:bg-gray-200 transition-all shadow-lg hover:shadow-xl hover:-translate-y-0.5 active:translate-y-0"
+              >
+                <RefreshCw size={18} />
+                Monthly Refresh
+              </button>
+            )}
 
             {user && (
               <div className="flex items-center gap-2 ml-2">
@@ -179,22 +196,20 @@ export default function Dashboard() {
             </div>
             <h2 className="text-2xl font-display font-bold text-foreground mb-3">No content being tracked yet</h2>
             <p className="text-muted-foreground max-w-md mb-8">
-              Connect your site for automatic live tracking, or upload a CSV export from Google Search Console or your CMS.
+              {isAdmin
+                ? "Run your first monthly refresh — upload this month's SEMrush and GSC CSV exports and the dashboard will populate."
+                : "No content is being tracked yet. The workspace admin needs to run the monthly refresh to populate the dashboard."}
             </p>
-            <div className="flex gap-3 flex-wrap justify-center">
-              <button
-                onClick={() => setIsConnectModalOpen(true)}
-                className="px-8 py-3 rounded-xl font-semibold bg-primary text-primary-foreground shadow-[0_0_30px_rgba(99,102,241,0.4)] hover:shadow-[0_0_40px_rgba(99,102,241,0.6)] hover:bg-primary/90 transition-all hover:-translate-y-1"
-              >
-                Connect My Site
-              </button>
-              <button
-                onClick={() => setIsUploadModalOpen(true)}
-                className="px-8 py-3 rounded-xl font-semibold bg-white/10 text-foreground hover:bg-white/15 transition-all hover:-translate-y-1 border border-white/10"
-              >
-                Upload CSV
-              </button>
-            </div>
+            {isAdmin && (
+              <div className="flex gap-3 flex-wrap justify-center">
+                <button
+                  onClick={() => setIsUploadModalOpen(true)}
+                  className="px-8 py-3 rounded-xl font-semibold bg-primary text-primary-foreground shadow-[0_0_30px_rgba(99,102,241,0.4)] hover:shadow-[0_0_40px_rgba(99,102,241,0.6)] hover:bg-primary/90 transition-all hover:-translate-y-1"
+                >
+                  Run Monthly Refresh
+                </button>
+              </div>
+            )}
           </motion.div>
         ) : (
           <>
@@ -214,8 +229,9 @@ export default function Dashboard() {
         )}
       </div>
 
-      <CsvUploadModal isOpen={isUploadModalOpen} onClose={() => setIsUploadModalOpen(false)} />
-      <ConnectModal isOpen={isConnectModalOpen} onClose={() => setIsConnectModalOpen(false)} />
+      {isAdmin && (
+        <CsvUploadModal isOpen={isUploadModalOpen} onClose={() => setIsUploadModalOpen(false)} />
+      )}
     </div>
   );
 }

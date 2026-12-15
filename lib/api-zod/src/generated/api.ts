@@ -49,9 +49,29 @@ export const GetPagesResponseItem = zod.object({
       }),
     )
     .nullish(),
+  gscTopKeyword: zod.string().nullish(),
+  gscTopPosition: zod.number().nullish(),
+  gscTopClicks: zod.number().nullish(),
+  gscKeywordList: zod
+    .array(
+      zod.object({
+        keyword: zod.string(),
+        clicks: zod.number(),
+        impressions: zod.number(),
+        position: zod.number(),
+        ctr: zod.number(),
+      }),
+    )
+    .nullish(),
+  gscLastSync: zod.date().nullish(),
   priorityScore: zod.number(),
   refreshRecommendations: zod.array(zod.string()),
   workflowStatus: zod.enum(["queued", "in_progress", "refreshed"]).nullish(),
+  reviewedAt: zod.date().nullable(),
+  nextReviewAt: zod.date().nullable(),
+  pruneCandidate: zod.boolean(),
+  pruneReason: zod.string().nullish(),
+  pruneSuggestedAction: zod.enum(["redirect", "delete"]).nullish(),
 });
 export const GetPagesResponse = zod.array(GetPagesResponseItem);
 
@@ -96,11 +116,53 @@ export const UploadSemrushCsvResponse = zod.object({
 });
 
 /**
+ * @summary Monthly refresh — crawl sitemap, enrich with SEMrush and GSC CSVs
+ */
+export const MonthlyRefreshBody = zod.object({
+  semrushCsv: zod
+    .string()
+    .optional()
+    .describe("SEMrush Organic Positions CSV (optional)"),
+  gscCsv: zod
+    .string()
+    .optional()
+    .describe('Google Search Console \"Pages\" CSV export (optional)'),
+});
+
+export const MonthlyRefreshResponse = zod.object({
+  success: zod.boolean(),
+  message: zod.string(),
+  sitemap: zod.object({
+    success: zod.boolean(),
+    message: zod.string(),
+    upserted: zod.number(),
+    errors: zod.array(zod.string()),
+  }),
+  semrush: zod.object({
+    imported: zod.number(),
+    skipped: zod.number(),
+    matched: zod.number(),
+    errors: zod.array(zod.string()),
+  }),
+  gsc: zod.object({
+    matched: zod.number(),
+    skipped: zod.number(),
+    errors: zod.array(zod.string()),
+  }),
+});
+
+/**
  * @summary Update workflow status for multiple pages
  */
 export const BatchUpdateStatusBody = zod.object({
   ids: zod.array(zod.number()),
   status: zod.enum(["queued", "in_progress", "refreshed"]).nullable(),
+  reviewedOn: zod
+    .date()
+    .optional()
+    .describe(
+      "Calendar date the selected pages were reviewed, required when status is refreshed.",
+    ),
 });
 
 export const BatchUpdateStatusResponse = zod.object({
@@ -113,6 +175,39 @@ export const BatchUpdateStatusResponse = zod.object({
  */
 export const DeletePageParams = zod.object({
   id: zod.coerce.number(),
+});
+
+/**
+ * @summary Set the next review date for a page
+ */
+export const UpdatePageNextReviewParams = zod.object({
+  id: zod.coerce.number(),
+});
+
+export const UpdatePageNextReviewBody = zod.object({
+  nextReviewOn: zod.date(),
+});
+
+export const UpdatePageNextReviewResponse = zod.object({
+  id: zod.number(),
+  nextReviewAt: zod.date(),
+});
+
+/**
+ * @summary Set the reviewed date for a page
+ */
+export const UpdatePageReviewedParams = zod.object({
+  id: zod.coerce.number(),
+});
+
+export const UpdatePageReviewedBody = zod.object({
+  reviewedOn: zod.date(),
+});
+
+export const UpdatePageReviewedResponse = zod.object({
+  id: zod.number(),
+  reviewedAt: zod.date(),
+  nextReviewAt: zod.date(),
 });
 
 /**
@@ -168,28 +263,6 @@ export const UpdateSettingsResponse = zod.object({
   lastSitemapSync: zod.date().optional(),
   lastGscSync: zod.date().optional(),
   autoSyncEnabled: zod.boolean(),
-});
-
-/**
- * @summary Crawl sitemap and sync pages
- */
-export const SyncSitemapResponse = zod.object({
-  success: zod.boolean(),
-  message: zod.string(),
-  upserted: zod.number(),
-  updated: zod.number(),
-  errors: zod.array(zod.string()),
-});
-
-/**
- * @summary Pull data from Google Search Console API
- */
-export const SyncGscResponse = zod.object({
-  success: zod.boolean(),
-  message: zod.string(),
-  upserted: zod.number(),
-  updated: zod.number(),
-  errors: zod.array(zod.string()),
 });
 
 /**

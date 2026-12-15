@@ -95,6 +95,24 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/SemrushUploadResult"
+  /pages/monthly-refresh:
+    post:
+      operationId: monthlyRefresh
+      tags: [pages]
+      summary: Monthly refresh — crawl sitemap, enrich with SEMrush and GSC CSVs
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/MonthlyRefreshInput"
+      responses:
+        "200":
+          description: Combined refresh result
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MonthlyRefreshResult"
   /pages/batch-status:
     patch:
       operationId: batchUpdateStatus
@@ -127,6 +145,54 @@ paths:
       responses:
         "204":
           description: Deleted
+  /pages/{id}/next-review:
+    patch:
+      operationId: updatePageNextReview
+      tags: [pages]
+      summary: Set the next review date for a page
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PageNextReviewInput"
+      responses:
+        "200":
+          description: Updated next review date
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PageNextReviewResult"
+  /pages/{id}/reviewed:
+    patch:
+      operationId: updatePageReviewed
+      tags: [pages]
+      summary: Set the reviewed date for a page
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PageReviewedInput"
+      responses:
+        "200":
+          description: Updated reviewed and next review dates
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PageReviewedResult"
   /pages/stats:
     get:
       operationId: getStats
@@ -168,30 +234,6 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Settings"
-  /sync/sitemap:
-    post:
-      operationId: syncSitemap
-      tags: [sync]
-      summary: Crawl sitemap and sync pages
-      responses:
-        "200":
-          description: Sync result
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/SyncResult"
-  /sync/gsc:
-    post:
-      operationId: syncGsc
-      tags: [sync]
-      summary: Pull data from Google Search Console API
-      responses:
-        "200":
-          description: Sync result
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/SyncResult"
   /sync/rescore-ai:
     post:
       operationId: rescoreAi
@@ -201,11 +243,7 @@ paths:
         content:
           application/json:
             schema:
-              type: object
-              properties:
-                dateFilter:
-                  type: string
-                  enum: ["1m", "3m", "6m", "1y", "1.5y", "2y"]
+              $ref: "#/components/schemas/RescoreAiInput"
       responses:
         "200":
           description: Rescore result
@@ -302,6 +340,36 @@ components:
               kd:
                 type: number
             required: [keyword, position, volume, kd]
+        gscTopKeyword:
+          type: string
+          nullable: true
+        gscTopPosition:
+          type: number
+          nullable: true
+        gscTopClicks:
+          type: integer
+          nullable: true
+        gscKeywordList:
+          type: array
+          nullable: true
+          items:
+            type: object
+            properties:
+              keyword:
+                type: string
+              clicks:
+                type: integer
+              impressions:
+                type: integer
+              position:
+                type: number
+              ctr:
+                type: number
+            required: [keyword, clicks, impressions, position, ctr]
+        gscLastSync:
+          type: string
+          format: date-time
+          nullable: true
         priorityScore:
           type: number
         refreshRecommendations:
@@ -312,6 +380,23 @@ components:
           type: string
           nullable: true
           enum: [queued, in_progress, refreshed]
+        reviewedAt:
+          type: string
+          format: date-time
+          nullable: true
+        nextReviewAt:
+          type: string
+          format: date-time
+          nullable: true
+        pruneCandidate:
+          type: boolean
+        pruneReason:
+          type: string
+          nullable: true
+        pruneSuggestedAction:
+          type: string
+          nullable: true
+          enum: [redirect, delete]
       required:
         - id
         - url
@@ -328,6 +413,9 @@ components:
         - createdAt
         - priorityScore
         - refreshRecommendations
+        - reviewedAt
+        - nextReviewAt
+        - pruneCandidate
     CreatePageInput:
       type: object
       properties:
@@ -464,6 +552,10 @@ components:
           type: string
           nullable: true
           enum: [queued, in_progress, refreshed]
+        reviewedOn:
+          type: string
+          format: date
+          description: Calendar date the selected pages were reviewed. Must be no later than today. If omitted when status is refreshed, today is used.
       required: [ids, status]
     BatchStatusResult:
       type: object
@@ -474,6 +566,48 @@ components:
           type: string
           nullable: true
       required: [updated, status]
+    PageNextReviewInput:
+      type: object
+      properties:
+        nextReviewOn:
+          type: string
+          format: date
+          description: Calendar date for the next review. Future dates are allowed.
+      required: [nextReviewOn]
+    PageNextReviewResult:
+      type: object
+      properties:
+        id:
+          type: integer
+        nextReviewAt:
+          type: string
+          format: date-time
+      required: [id, nextReviewAt]
+    PageReviewedInput:
+      type: object
+      properties:
+        reviewedOn:
+          type: string
+          format: date
+      required: [reviewedOn]
+    PageReviewedResult:
+      type: object
+      properties:
+        id:
+          type: integer
+        reviewedAt:
+          type: string
+          format: date-time
+        nextReviewAt:
+          type: string
+          format: date-time
+      required: [id, reviewedAt, nextReviewAt]
+    RescoreAiInput:
+      type: object
+      properties:
+        dateFilter:
+          type: string
+          enum: ["1m", "3m", "6m", "1y", "1.5y", "2y"]
     SemrushUploadResult:
       type: object
       properties:
@@ -488,3 +622,52 @@ components:
           items:
             type: string
       required: [imported, skipped, matched, errors]
+    MonthlyRefreshInput:
+      type: object
+      properties:
+        semrushCsv:
+          type: string
+          description: SEMrush Organic Positions CSV (optional)
+        gscCsv:
+          type: string
+          description: Google Search Console "Pages" CSV export (optional)
+    GscCsvResult:
+      type: object
+      properties:
+        matched:
+          type: integer
+        skipped:
+          type: integer
+        errors:
+          type: array
+          items:
+            type: string
+      required: [matched, skipped, errors]
+    SitemapStepResult:
+      type: object
+      properties:
+        success:
+          type: boolean
+        message:
+          type: string
+        upserted:
+          type: integer
+        errors:
+          type: array
+          items:
+            type: string
+      required: [success, message, upserted, errors]
+    MonthlyRefreshResult:
+      type: object
+      properties:
+        success:
+          type: boolean
+        message:
+          type: string
+        sitemap:
+          $ref: "#/components/schemas/SitemapStepResult"
+        semrush:
+          $ref: "#/components/schemas/SemrushUploadResult"
+        gsc:
+          $ref: "#/components/schemas/GscCsvResult"
+      required: [success, message, sitemap, semrush, gsc]

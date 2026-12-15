@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
-import { format } from 'date-fns';
+import { addMonths, format, isAfter, startOfDay } from 'date-fns';
 import { motion, AnimatePresence } from 'framer-motion';
 import { 
   ArrowUpRight, 
@@ -28,10 +28,21 @@ import {
   PlayCircle,
   CheckCircle2,
   XCircle,
+  Scissors,
 } from 'lucide-react';
-import { PageFreshness, PageFreshnessTriageStatus } from '@workspace/api-client-react';
+import { PageFreshness, PageFreshnessTriageStatus, type BatchStatusInputStatus } from '@workspace/api-client-react';
 import { cn } from '@/lib/utils';
 import { useDashboardMutations } from '@/hooks/use-dashboard';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
 
 const PAGE_SIZE = 12;
 
@@ -39,6 +50,13 @@ type SortField = 'title' | 'clicks30d' | 'lastUpdated' | 'freshnessScore' | 'dec
 type SortDir = 'asc' | 'desc';
 type DateFilter = 'all' | '1m' | '3m' | '6m' | '1y' | '1.5y' | '2y';
 export type ContentType = 'all' | 'blog' | 'news' | 'blog+news';
+
+type ReviewDateAction =
+  | { kind: 'batch' }
+  | { kind: 'mark-reviewed'; pageId: number; pageTitle: string }
+  | { kind: 'edit-reviewed'; pageId: number; pageTitle: string }
+  | { kind: 'schedule-next'; pageId: number; pageTitle: string }
+  | { kind: 'edit-next'; pageId: number; pageTitle: string };
 
 export function filterByContentType(pages: PageFreshness[], ct: ContentType) {
   if (ct === 'all') return pages;
@@ -94,28 +112,34 @@ function exportToCsv(pages: PageFreshness[]) {
     'URL', 'Title', 'Priority Score', 'Decay Score', 'Status', 'Traffic (30d)',
     'Traffic Trend', 'Last Updated', 'Days Since Update', 'AI Citation Likely',
     'Word Count', 'Workflow Status', 'Keywords Count', 'Total Volume',
-    'Top Keyword', 'Top Position', 'Recommendations'
+    'Top Keyword', 'Top Position', 'Reviewed', 'Next Review', 'Prune Candidate', 'Prune Action', 'Recommendations'
   ];
 
-  const rows = pages.map(p => [
-    p.url,
-    p.title || '',
-    p.priorityScore,
-    p.decayScore,
-    p.triageStatus,
-    p.clicks30d,
-    p.trafficTrend,
-    format(new Date(p.lastUpdated), 'yyyy-MM-dd'),
-    p.daysSinceUpdate,
-    p.aiCitationLikely ? 'Yes' : 'No',
-    p.wordCount,
-    p.workflowStatus || '',
-    p.semrushKeywords ?? '',
-    p.semrushVolume ?? '',
-    p.semrushTopKeyword ?? '',
-    p.semrushTopPosition ?? '',
-    (p.refreshRecommendations || []).join(' | '),
-  ]);
+  const rows = pages.map(p => {
+    return [
+      p.url,
+      p.title || '',
+      p.priorityScore,
+      p.decayScore,
+      p.triageStatus,
+      p.clicks30d,
+      p.trafficTrend,
+      format(new Date(p.lastUpdated), 'yyyy-MM-dd'),
+      p.daysSinceUpdate,
+      p.aiCitationLikely ? 'Yes' : 'No',
+      p.wordCount,
+      p.workflowStatus || '',
+      p.semrushKeywords ?? '',
+      p.semrushVolume ?? '',
+      p.semrushTopKeyword ?? '',
+      p.semrushTopPosition ?? '',
+      p.reviewedAt ? format(new Date(p.reviewedAt), 'yyyy-MM-dd') : '',
+      p.nextReviewAt ? format(new Date(p.nextReviewAt), 'yyyy-MM-dd') : '',
+      p.pruneCandidate ? 'Yes' : 'No',
+      p.pruneSuggestedAction ?? '',
+      (p.refreshRecommendations || []).join(' | '),
+    ];
+  });
 
   const csv = [
     headers.map(h => escapeCsvField(h)).join(','),
@@ -144,10 +168,27 @@ export function DataTable({ pages, contentType, onContentTypeChange }: DataTable
   const [sortField, setSortField] = useState<SortField>('priorityScore');
   const [sortDir, setSortDir] = useState<SortDir>('desc');
   const [dateFilter, setDateFilter] = useState<DateFilter>('all');
+  const [hideUpcomingReviews, setHideUpcomingReviews] = useState(() => {
+    try {
+      return window.localStorage.getItem('freshness-hide-upcoming-reviews') !== 'false';
+    } catch {
+      return true;
+    }
+  });
   const [expandedKeywords, setExpandedKeywords] = useState<Set<number>>(new Set());
   const [expandedRecs, setExpandedRecs] = useState<Set<number>>(new Set());
   const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set());
-  const { deletePage, batchStatus } = useDashboardMutations();
+  const [reviewDateAction, setReviewDateAction] = useState<ReviewDateAction | null>(null);
+  const [reviewDate, setReviewDate] = useState(() => format(new Date(), 'yyyy-MM-dd'));
+  const { deletePage, batchStatus, nextReview, reviewed } = useDashboardMutations();
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem('freshness-hide-upcoming-reviews', String(hideUpcomingReviews));
+    } catch {
+      // Preference persistence is optional when storage is unavailable.
+    }
+  }, [hideUpcomingReviews]);
 
   const toggleKeywords = (pageId: number) => {
     setExpandedKeywords(prev => {
@@ -181,6 +222,8 @@ export function DataTable({ pages, contentType, onContentTypeChange }: DataTable
         const matchesTab = activeTab === 'all' || page.triageStatus === activeTab;
         const matchesSearch = page.url.toLowerCase().includes(searchQuery.toLowerCase()) ||
           (page.title || '').toLowerCase().includes(searchQuery.toLowerCase());
+        const hasUpcomingReview = !!page.nextReviewAt &&
+          isAfter(startOfDay(new Date(page.nextReviewAt)), startOfDay(new Date(now)));
 
         let matchesDate = true;
         if (dateFilter !== 'all') {
@@ -193,7 +236,7 @@ export function DataTable({ pages, contentType, onContentTypeChange }: DataTable
           else if (dateFilter === '2y') matchesDate = daysSince <= 730;
         }
 
-        return matchesTab && matchesSearch && matchesDate;
+        return matchesTab && matchesSearch && matchesDate && !(hideUpcomingReviews && hasUpcomingReview);
       })
       .sort((a, b) => {
         let cmp = 0;
@@ -230,12 +273,12 @@ export function DataTable({ pages, contentType, onContentTypeChange }: DataTable
         }
         return sortDir === 'asc' ? cmp : -cmp;
       });
-  }, [pages, activeTab, searchQuery, dateFilter, sortField, sortDir]);
+  }, [pages, activeTab, searchQuery, dateFilter, sortField, sortDir, hideUpcomingReviews]);
 
   const totalPages = Math.max(1, Math.ceil(filteredPages.length / PAGE_SIZE));
   const pagedResults = filteredPages.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE);
 
-  useEffect(() => { setCurrentPage(1); }, [activeTab, searchQuery, dateFilter, contentType, sortField, sortDir]);
+  useEffect(() => { setCurrentPage(1); }, [activeTab, searchQuery, dateFilter, contentType, sortField, sortDir, hideUpcomingReviews]);
 
   const toggleSelect = useCallback((id: number) => {
     setSelectedIds(prev => {
@@ -267,12 +310,59 @@ export function DataTable({ pages, contentType, onContentTypeChange }: DataTable
     setSelectedIds(new Set());
   }, []);
 
-  const handleBatchStatus = useCallback((status: string | null) => {
+  const handleBatchStatus = useCallback((status: BatchStatusInputStatus, reviewedOn?: string) => {
     const ids = Array.from(selectedIds);
     if (ids.length === 0) return;
-    batchStatus.mutate({ data: { ids, status } });
+    batchStatus.mutate({ data: { ids, status, ...(reviewedOn ? { reviewedOn } : {}) } });
     setSelectedIds(new Set());
   }, [selectedIds, batchStatus]);
+
+  const openReviewDatePicker = () => {
+    setReviewDate(format(new Date(), 'yyyy-MM-dd'));
+    setReviewDateAction({ kind: 'batch' });
+  };
+
+  const openRowReviewDatePicker = (
+    page: PageFreshness,
+    kind: 'mark-reviewed' | 'edit-reviewed' | 'schedule-next' | 'edit-next',
+  ) => {
+    const pageTitle = page.title || page.url;
+    const initialDate = kind === 'mark-reviewed'
+      ? new Date()
+      : kind === 'edit-reviewed'
+        ? new Date(page.reviewedAt!)
+        : kind === 'edit-next'
+          ? new Date(page.nextReviewAt!)
+          : addMonths(page.reviewedAt ? new Date(page.reviewedAt) : new Date(), 6);
+    setReviewDate(format(initialDate, 'yyyy-MM-dd'));
+    setReviewDateAction({ kind, pageId: page.id, pageTitle });
+  };
+
+  const saveReviewDate = (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (!reviewDate) return;
+    const isNextReviewAction = reviewDateAction?.kind === 'schedule-next' || reviewDateAction?.kind === 'edit-next';
+    if (!isNextReviewAction && reviewDate > format(new Date(), 'yyyy-MM-dd')) return;
+
+    if (reviewDateAction?.kind === 'batch') {
+      handleBatchStatus('refreshed', reviewDate);
+    } else if (reviewDateAction?.kind === 'mark-reviewed') {
+      batchStatus.mutate({
+        data: { ids: [reviewDateAction.pageId], status: 'refreshed', reviewedOn: reviewDate },
+      });
+    } else if (reviewDateAction?.kind === 'edit-reviewed') {
+      reviewed.mutate({
+        id: reviewDateAction.pageId,
+        data: { reviewedOn: reviewDate },
+      });
+    } else if (reviewDateAction?.kind === 'schedule-next' || reviewDateAction?.kind === 'edit-next') {
+      nextReview.mutate({
+        id: reviewDateAction.pageId,
+        data: { nextReviewOn: reviewDate },
+      });
+    }
+    setReviewDateAction(null);
+  };
 
   const pageIds = pagedResults.map(p => p.id);
   const allPageSelected = pageIds.length > 0 && pageIds.every(id => selectedIds.has(id));
@@ -313,6 +403,8 @@ export function DataTable({ pages, contentType, onContentTypeChange }: DataTable
         return <span className="px-2.5 py-1 rounded-md text-xs font-semibold bg-success/15 text-success border border-success/20">Healthy</span>;
     }
   };
+
+  const isNextReviewAction = reviewDateAction?.kind === 'schedule-next' || reviewDateAction?.kind === 'edit-next';
 
   return (
     <div className="flex flex-col gap-6">
@@ -380,6 +472,22 @@ export function DataTable({ pages, contentType, onContentTypeChange }: DataTable
               />
             </div>
 
+            <label
+              htmlFor="hide-upcoming-reviews"
+              className="flex items-center gap-2 whitespace-nowrap rounded-xl border border-white/10 bg-black/40 px-3 py-2 text-xs text-muted-foreground cursor-pointer select-none"
+              data-testid="control-hide-upcoming-reviews"
+            >
+              <input
+                id="hide-upcoming-reviews"
+                type="checkbox"
+                checked={hideUpcomingReviews}
+                onChange={(event) => setHideUpcomingReviews(event.target.checked)}
+                className="h-3.5 w-3.5 accent-primary"
+                data-testid="input-hide-upcoming-reviews"
+              />
+              <span>Hide upcoming re-reviews</span>
+            </label>
+
             <button
               onClick={() => exportToCsv(filteredPages)}
               className="flex items-center gap-2 px-3 py-2 rounded-xl text-sm font-medium bg-black/40 border border-white/10 text-muted-foreground hover:text-foreground hover:bg-white/5 transition-all shrink-0"
@@ -436,10 +544,12 @@ export function DataTable({ pages, contentType, onContentTypeChange }: DataTable
                   <PlayCircle size={12} /> In Progress
                 </button>
                 <button
-                  onClick={() => handleBatchStatus('refreshed')}
+                  onClick={openReviewDatePicker}
                   className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-emerald-500/15 text-emerald-400 border border-emerald-500/20 hover:bg-emerald-500/25 transition-colors"
+                  title="Choose the review date; the next review will be scheduled six months later."
+                  data-testid="button-batch-refreshed"
                 >
-                  <CheckCircle2 size={12} /> Refreshed
+                  <CheckCircle2 size={12} /> Refreshed · Log review
                 </button>
                 <button
                   onClick={() => handleBatchStatus(null)}
@@ -459,6 +569,66 @@ export function DataTable({ pages, contentType, onContentTypeChange }: DataTable
           </motion.div>
         )}
       </AnimatePresence>
+
+      <Dialog
+        open={reviewDateAction !== null}
+        onOpenChange={open => {
+          if (!open) setReviewDateAction(null);
+        }}
+      >
+        <DialogContent>
+          <form onSubmit={saveReviewDate} className="space-y-5">
+            <DialogHeader>
+              <DialogTitle>
+                {reviewDateAction?.kind === 'schedule-next' || reviewDateAction?.kind === 'edit-next'
+                  ? 'When should this page be reviewed?'
+                  : reviewDateAction?.kind === 'mark-reviewed' || reviewDateAction?.kind === 'edit-reviewed'
+                    ? 'When was this page reviewed?'
+                    : 'When were these pages reviewed?'}
+              </DialogTitle>
+              <DialogDescription>
+                {reviewDateAction?.kind === 'schedule-next' || reviewDateAction?.kind === 'edit-next'
+                  ? `Set the next review date for ${reviewDateAction.pageTitle}.`
+                  : reviewDateAction?.kind === 'mark-reviewed' || reviewDateAction?.kind === 'edit-reviewed'
+                    ? `Choose today or an earlier date for ${reviewDateAction.pageTitle}. The next review will be scheduled six months later.`
+                    : 'Choose today or an earlier date. The next review will be scheduled six months after this date.'}
+              </DialogDescription>
+            </DialogHeader>
+            <div className="space-y-2">
+              <label htmlFor="reviewed-on-date" className="text-sm font-medium">
+                {isNextReviewAction ? 'Next review date' : 'Reviewed on'}
+              </label>
+              <Input
+                id="reviewed-on-date"
+                type="date"
+                value={reviewDate}
+                max={isNextReviewAction ? undefined : format(new Date(), 'yyyy-MM-dd')}
+                onChange={event => setReviewDate(event.target.value)}
+                required
+                data-testid="input-reviewed-on-date"
+              />
+            </div>
+            <DialogFooter>
+              <Button type="button" variant="outline" onClick={() => setReviewDateAction(null)}>
+                Cancel
+              </Button>
+              <Button
+                type="submit"
+                disabled={
+                  !reviewDate ||
+                  (!isNextReviewAction && reviewDate > format(new Date(), 'yyyy-MM-dd')) ||
+                  batchStatus.isPending ||
+                  nextReview.isPending ||
+                  reviewed.isPending
+                }
+                data-testid="button-save-review-date"
+              >
+                {isNextReviewAction ? 'Save next review date' : 'Save review date'}
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
 
       {/* Table Container */}
       <div className="glass-panel rounded-2xl overflow-hidden">
@@ -492,6 +662,8 @@ export function DataTable({ pages, contentType, onContentTypeChange }: DataTable
                     Last Updated <SortIcon field="lastUpdated" />
                   </button>
                 </th>
+                <th className="p-4 font-medium min-w-[130px]">Reviewed</th>
+                <th className="p-4 font-medium min-w-[150px]">Next review</th>
                 <th className="p-4 font-medium text-center">
                   <button onClick={() => handleSort('priorityScore')} className="flex items-center gap-1.5 mx-auto hover:text-foreground transition-colors">
                     Priority <SortIcon field="priorityScore" />
@@ -555,6 +727,15 @@ export function DataTable({ pages, contentType, onContentTypeChange }: DataTable
                               {page.title || 'Untitled Page'}
                             </span>
                             {getWorkflowBadge(page.workflowStatus)}
+                            {page.pruneCandidate && (
+                              <span
+                                title={page.pruneReason || 'Likely past its value — consider pruning instead of refreshing'}
+                                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-semibold uppercase tracking-wider bg-rose-500/10 text-rose-300 border border-rose-500/20 shrink-0"
+                              >
+                                <Scissors size={10} />
+                                {page.pruneSuggestedAction === 'delete' ? 'Prune · Remove' : 'Prune · Redirect'}
+                              </span>
+                            )}
                           </div>
                           <a
                             href={page.url}
@@ -577,6 +758,73 @@ export function DataTable({ pages, contentType, onContentTypeChange }: DataTable
                         <span className="text-sm text-muted-foreground">
                           {format(new Date(page.lastUpdated), 'MMM d, yyyy')}
                         </span>
+                      </td>
+                      <td className="p-4" data-testid={`review-reviewed-${page.id}`}>
+                        {page.reviewedAt ? (
+                          <button
+                            type="button"
+                            onClick={() => openRowReviewDatePicker(page, 'edit-reviewed')}
+                            className="flex cursor-pointer flex-col items-start gap-0.5 rounded text-left hover:text-primary hover:underline underline-offset-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                            aria-label={`Edit reviewed date for ${page.title || page.url}`}
+                            data-testid={`button-edit-reviewed-${page.id}`}
+                          >
+                            <span className="text-sm font-medium text-foreground">
+                              {format(new Date(page.reviewedAt), 'MMM d, yyyy')}
+                            </span>
+                            <span className="text-[10px] uppercase tracking-wider text-muted-foreground">Reviewed</span>
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => openRowReviewDatePicker(page, 'mark-reviewed')}
+                            className="cursor-pointer text-xs text-muted-foreground/70 hover:text-primary hover:underline underline-offset-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary rounded"
+                            aria-label={`Set reviewed date for ${page.title || page.url}`}
+                            data-testid={`button-mark-reviewed-${page.id}`}
+                          >
+                            Not reviewed
+                          </button>
+                        )}
+                      </td>
+                      <td className="p-4" data-testid={`review-next-${page.id}`}>
+                        {page.nextReviewAt ? (() => {
+                          const nextReviewDate = new Date(page.nextReviewAt);
+                          const isDue = !isAfter(startOfDay(nextReviewDate), startOfDay(new Date()));
+                          return (
+                            <button
+                              type="button"
+                              onClick={() => openRowReviewDatePicker(page, 'edit-next')}
+                              className="flex flex-col items-start gap-1 rounded text-left hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                              aria-label={`Edit next review date for ${page.title || page.url}`}
+                              data-testid={`button-edit-next-review-${page.id}`}
+                            >
+                              <span className="text-sm font-semibold text-foreground">
+                                {format(nextReviewDate, 'MMM d, yyyy')}
+                              </span>
+                              <span
+                                className={cn(
+                                  "inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wider border",
+                                  isDue
+                                    ? "bg-amber-500/15 text-amber-300 border-amber-500/30"
+                                    : "bg-emerald-500/10 text-emerald-300 border-emerald-500/25"
+                                )}
+                                data-testid={`review-indicator-${isDue ? 'due' : 'upcoming'}-${page.id}`}
+                              >
+                                <Clock size={10} />
+                                {isDue ? 'Due for review' : 'Upcoming'}
+                              </span>
+                            </button>
+                          );
+                        })() : (
+                          <button
+                            type="button"
+                            onClick={() => openRowReviewDatePicker(page, 'schedule-next')}
+                            className="cursor-pointer text-xs text-muted-foreground/70 hover:text-primary hover:underline underline-offset-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary rounded"
+                            aria-label={`Set next review date for ${page.title || page.url}`}
+                            data-testid={`button-schedule-review-${page.id}`}
+                          >
+                            Not scheduled
+                          </button>
+                        )}
                       </td>
                       <td className="p-4">
                         <div className="flex flex-col items-center gap-1">
@@ -633,53 +881,83 @@ export function DataTable({ pages, contentType, onContentTypeChange }: DataTable
                         )}
                       </td>
                       <td className="p-4">
-                        {page.semrushKeywords != null ? (
-                          <div className="flex flex-col gap-1">
-                            <button
-                              onClick={() => toggleKeywords(page.id)}
-                              className="flex items-center gap-1.5 hover:bg-white/5 rounded-md px-1.5 py-0.5 -mx-1.5 transition-colors text-left"
-                            >
-                              <span className="text-sm font-semibold text-foreground">{page.semrushKeywords}</span>
-                              <span className="text-xs text-muted-foreground">kw</span>
-                              <span className="text-xs text-muted-foreground mx-0.5">·</span>
-                              <span className="text-xs text-muted-foreground">{(page.semrushVolume ?? 0).toLocaleString()} vol</span>
-                              {expandedKeywords.has(page.id) ? (
-                                <ChevronUpIcon size={12} className="text-muted-foreground ml-auto" />
-                              ) : (
-                                <ChevronDown size={12} className="text-muted-foreground ml-auto" />
-                              )}
-                            </button>
-                            <AnimatePresence>
-                              {expandedKeywords.has(page.id) && page.semrushKeywordList && (
-                                <motion.div
-                                  initial={{ height: 0, opacity: 0 }}
-                                  animate={{ height: 'auto', opacity: 1 }}
-                                  exit={{ height: 0, opacity: 0 }}
-                                  transition={{ duration: 0.2 }}
-                                  className="overflow-hidden"
-                                >
-                                  <div className="flex flex-col gap-0.5 pt-1 border-t border-white/5 mt-0.5 max-h-[200px] overflow-y-auto">
-                                    {page.semrushKeywordList.map((kw, idx) => (
-                                      <div key={idx} className="flex items-center gap-2 text-xs py-0.5 group/kw">
-                                        <span className="text-foreground/80 truncate max-w-[140px] flex-1" title={kw.keyword}>{kw.keyword}</span>
-                                        <span className="text-muted-foreground shrink-0">{kw.volume.toLocaleString()}</span>
-                                        <span className={cn(
-                                          "shrink-0 font-mono text-[10px] px-1 rounded",
-                                          kw.position <= 3 ? "text-success bg-success/10" :
-                                          kw.position <= 10 ? "text-blue-400 bg-blue-400/10" :
-                                          kw.position <= 20 ? "text-warning bg-warning/10" :
-                                          "text-muted-foreground bg-white/5"
-                                        )}>#{kw.position}</span>
-                                      </div>
-                                    ))}
-                                  </div>
-                                </motion.div>
-                              )}
-                            </AnimatePresence>
-                          </div>
-                        ) : (
-                          <span className="text-xs text-muted-foreground/50">—</span>
-                        )}
+                        {(() => {
+                          const gscList = page.gscKeywordList ?? [];
+                          const useGsc = gscList.length > 0;
+                          const semList = page.semrushKeywordList ?? [];
+                          const useSem = !useGsc && semList.length > 0;
+                          if (!useGsc && !useSem) {
+                            return <span className="text-xs text-muted-foreground/50">—</span>;
+                          }
+                          const count = useGsc ? gscList.length : (page.semrushKeywords ?? semList.length);
+                          const summaryRight = useGsc
+                            ? `${gscList.reduce((s, k) => s + k.clicks, 0).toLocaleString()} clicks`
+                            : `${(page.semrushVolume ?? 0).toLocaleString()} vol`;
+                          const source = useGsc ? 'GSC' : 'SEMrush';
+                          return (
+                            <div className="flex flex-col gap-1">
+                              <button
+                                onClick={() => toggleKeywords(page.id)}
+                                className="flex items-center gap-1.5 hover:bg-white/5 rounded-md px-1.5 py-0.5 -mx-1.5 transition-colors text-left"
+                                title={`Source: ${source}`}
+                              >
+                                <span className="text-sm font-semibold text-foreground">{count}</span>
+                                <span className="text-xs text-muted-foreground">kw</span>
+                                <span className="text-xs text-muted-foreground mx-0.5">·</span>
+                                <span className="text-xs text-muted-foreground">{summaryRight}</span>
+                                <span className={cn(
+                                  "ml-1 text-[9px] font-mono px-1 rounded uppercase tracking-wider",
+                                  useGsc ? "text-emerald-400 bg-emerald-400/10" : "text-purple-400 bg-purple-400/10"
+                                )}>{source}</span>
+                                {expandedKeywords.has(page.id) ? (
+                                  <ChevronUpIcon size={12} className="text-muted-foreground ml-auto" />
+                                ) : (
+                                  <ChevronDown size={12} className="text-muted-foreground ml-auto" />
+                                )}
+                              </button>
+                              <AnimatePresence>
+                                {expandedKeywords.has(page.id) && (
+                                  <motion.div
+                                    initial={{ height: 0, opacity: 0 }}
+                                    animate={{ height: 'auto', opacity: 1 }}
+                                    exit={{ height: 0, opacity: 0 }}
+                                    transition={{ duration: 0.2 }}
+                                    className="overflow-hidden"
+                                  >
+                                    <div className="flex flex-col gap-0.5 pt-1 border-t border-white/5 mt-0.5 max-h-[200px] overflow-y-auto">
+                                      {useGsc ? gscList.map((kw, idx) => (
+                                        <div key={idx} className="flex items-center gap-2 text-xs py-0.5 group/kw">
+                                          <span className="text-foreground/80 truncate max-w-[140px] flex-1" title={kw.keyword}>{kw.keyword}</span>
+                                          <span className="text-muted-foreground shrink-0" title="Clicks (30d)">{kw.clicks.toLocaleString()}c</span>
+                                          <span className="text-muted-foreground shrink-0" title="Impressions (30d)">{kw.impressions.toLocaleString()}i</span>
+                                          <span className={cn(
+                                            "shrink-0 font-mono text-[10px] px-1 rounded",
+                                            kw.position <= 3 ? "text-success bg-success/10" :
+                                            kw.position <= 10 ? "text-blue-400 bg-blue-400/10" :
+                                            kw.position <= 20 ? "text-warning bg-warning/10" :
+                                            "text-muted-foreground bg-white/5"
+                                          )}>#{kw.position}</span>
+                                        </div>
+                                      )) : semList.map((kw, idx) => (
+                                        <div key={idx} className="flex items-center gap-2 text-xs py-0.5 group/kw">
+                                          <span className="text-foreground/80 truncate max-w-[140px] flex-1" title={kw.keyword}>{kw.keyword}</span>
+                                          <span className="text-muted-foreground shrink-0">{kw.volume.toLocaleString()}</span>
+                                          <span className={cn(
+                                            "shrink-0 font-mono text-[10px] px-1 rounded",
+                                            kw.position <= 3 ? "text-success bg-success/10" :
+                                            kw.position <= 10 ? "text-blue-400 bg-blue-400/10" :
+                                            kw.position <= 20 ? "text-warning bg-warning/10" :
+                                            "text-muted-foreground bg-white/5"
+                                          )}>#{kw.position}</span>
+                                        </div>
+                                      ))}
+                                    </div>
+                                  </motion.div>
+                                )}
+                              </AnimatePresence>
+                            </div>
+                          );
+                        })()}
                       </td>
                       <td className="p-4 text-right">
                         <div className="flex items-center justify-end gap-1">
@@ -721,7 +999,7 @@ export function DataTable({ pages, contentType, onContentTypeChange }: DataTable
                           transition={{ duration: 0.2 }}
                           className="bg-amber-500/[0.03] border-b border-amber-500/10"
                         >
-                          <td colSpan={10} className="px-6 py-3">
+                          <td colSpan={12} className="px-6 py-3">
                             <div className="flex items-start gap-3">
                               <div className="flex items-center gap-2 shrink-0 pt-0.5">
                                 <Lightbulb size={14} className="text-amber-400" />
@@ -744,7 +1022,7 @@ export function DataTable({ pages, contentType, onContentTypeChange }: DataTable
                   ))
                 ) : (
                   <tr className="border-none">
-                    <td colSpan={10} className="p-12 text-center">
+                    <td colSpan={12} className="p-12 text-center">
                       <div className="flex flex-col items-center justify-center text-muted-foreground">
                         <Filter size={32} className="mb-3 opacity-20" />
                         <p className="text-lg font-medium text-foreground">No pages found</p>

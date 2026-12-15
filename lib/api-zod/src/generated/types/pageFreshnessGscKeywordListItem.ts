@@ -5,8 +5,11 @@
  * Content Freshness Dashboard API
  * OpenAPI spec version: 0.1.0
  */
-import type { RescoreAiBodyDateFilter } from "./rescoreAiBodyDateFilter";
 
-export type RescoreAiBody = {
-  dateFilter?: RescoreAiBodyDateFilter;
+export type PageFreshnessGscKeywordListItem = {
+  keyword: string;
+  clicks: number;
+  impressions: number;
+  position: number;
+  ctr: number;
 };

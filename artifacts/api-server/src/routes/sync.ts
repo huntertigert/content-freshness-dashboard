@@ -1,10 +1,10 @@
 import { Router, type IRouter } from "express";
 import { db, pagesTable } from "@workspace/db";
 import { eq, gte, sql } from "drizzle-orm";
-import { google } from "googleapis";
 import { openai } from "@workspace/integrations-openai-ai-server";
 import { batchProcess } from "@workspace/integrations-openai-ai-server/batch";
 import { getAllSettings, getSetting, setSetting } from "./settings.js";
+import { requireAdmin } from "../middlewares/requireAdmin.js";
 
 const router: IRouter = Router();
 
@@ -76,13 +76,31 @@ interface PageMeta {
   wordCount: number;
 }
 
+const BINARY_EXT_RE = /\.(png|jpe?g|gif|webp|svg|ico|bmp|tiff?|pdf|zip|gz|tar|mp[34]|wav|mov|avi|webm|woff2?|ttf|eot|otf|css|js|json|xml|csv|xls[xm]?|docx?|pptx?)(\?|#|$)/i;
+
+function sanitizeText(s: string | null): string | null {
+  if (!s) return null;
+  // Strip null bytes & other control chars Postgres rejects in text columns.
+  const cleaned = s.replace(/\u0000/g, "").replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/g, "").trim();
+  return cleaned || null;
+}
+
 async function scrapePageMeta(url: string): Promise<PageMeta> {
   try {
+    if (BINARY_EXT_RE.test(url)) {
+      return { title: null, excerpt: null, wordCount: 0 };
+    }
+
     const res = await fetch(url, {
       headers: { "User-Agent": "ContentFreshnessDashboard/1.0" },
       signal: AbortSignal.timeout(8000),
     });
     if (!res.ok) return { title: null, excerpt: null, wordCount: 0 };
+
+    const contentType = (res.headers.get("content-type") || "").toLowerCase();
+    if (contentType && !contentType.includes("html") && !contentType.includes("xml") && !contentType.includes("text/")) {
+      return { title: null, excerpt: null, wordCount: 0 };
+    }
 
     const reader = res.body?.getReader();
     if (!reader) return { title: null, excerpt: null, wordCount: 0 };
@@ -98,9 +116,30 @@ async function scrapePageMeta(url: string): Promise<PageMeta> {
     }
     reader.cancel().catch(() => {});
 
-    const titleMatch = /<title[^>]*>([^<]*)<\/title>/i.exec(html);
-    let title = titleMatch ? titleMatch[1].trim() : null;
-    if (title) title = title.split(/\s*[|\-–—]\s*/)[0].trim() || title;
+    const titleMatch = /<title[^>]*>([\s\S]*?)<\/title>/i.exec(html);
+    let title: string | null = null;
+    if (titleMatch) {
+      title = titleMatch[1]
+        .replace(/&nbsp;/g, " ")
+        .replace(/&amp;/g, "&")
+        .replace(/&lt;/g, "<")
+        .replace(/&gt;/g, ">")
+        .replace(/&#39;|&apos;/g, "'")
+        .replace(/&quot;/g, '"')
+        .replace(/&#(\d+);/g, (_, n) => String.fromCharCode(parseInt(n, 10)))
+        .replace(/\s+/g, " ")
+        .trim();
+      if (title) title = title.split(/\s*[|\-–—]\s*/)[0].trim() || title;
+    }
+    if (!title) {
+      const ogTitle = /<meta[^>]+property=["']og:title["'][^>]+content=["']([^"']+)["']/i.exec(html)
+        || /<meta[^>]+content=["']([^"']+)["'][^>]+property=["']og:title["']/i.exec(html);
+      if (ogTitle) title = ogTitle[1].trim();
+    }
+    if (!title) {
+      const h1 = /<h1[^>]*>([\s\S]*?)<\/h1>/i.exec(html);
+      if (h1) title = h1[1].replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim() || null;
+    }
 
     const bodyText = html
       .replace(/<script[\s\S]*?<\/script>/gi, " ")
@@ -117,7 +156,11 @@ async function scrapePageMeta(url: string): Promise<PageMeta> {
     const wordCount = bodyText.split(/\s+/).filter(Boolean).length;
     const excerpt = bodyText.length > 50 ? bodyText.slice(0, 400) : null;
 
-    return { title, excerpt, wordCount };
+    return {
+      title: sanitizeText(title),
+      excerpt: sanitizeText(excerpt),
+      wordCount,
+    };
   } catch {
     return { title: null, excerpt: null, wordCount: 0 };
   }
@@ -196,47 +239,6 @@ REASON: <one sentence>`;
   return { score: 50, reason: "Could not parse AI response" };
 }
 
-// ─── GSC helpers ─────────────────────────────────────────────────────────────
-
-async function getGscClient(serviceAccountJson: string) {
-  const key = JSON.parse(serviceAccountJson);
-  const auth = new google.auth.GoogleAuth({
-    credentials: key,
-    scopes: ["https://www.googleapis.com/auth/webmasters.readonly"],
-  });
-  return google.searchconsole({ version: "v1", auth });
-}
-
-async function fetchGscClicksByPage(
-  serviceAccountJson: string,
-  siteUrl: string,
-  startDate: string,
-  endDate: string,
-): Promise<Record<string, number>> {
-  const sc = await getGscClient(serviceAccountJson);
-  const result = await sc.searchanalytics.query({
-    siteUrl,
-    requestBody: {
-      startDate,
-      endDate,
-      dimensions: ["page"],
-      rowLimit: 5000,
-    },
-  });
-  const clickMap: Record<string, number> = {};
-  for (const row of result.data.rows ?? []) {
-    const page = row.keys?.[0];
-    if (page) clickMap[page] = row.clicks ?? 0;
-  }
-  return clickMap;
-}
-
-function dateStr(daysAgo: number): string {
-  const d = new Date();
-  d.setDate(d.getDate() - daysAgo);
-  return d.toISOString().split("T")[0];
-}
-
 // ─── Routes ───────────────────────────────────────────────────────────────────
 
 // GET /sync/status
@@ -255,84 +257,128 @@ router.get("/status", async (_req, res) => {
   }
 });
 
-// POST /sync/sitemap
-router.post("/sitemap", async (_req, res) => {
+// Extracted so it can be invoked at startup (bootstrap) or from the route.
+export interface SitemapSyncResult {
+  success: boolean;
+  message: string;
+  upserted: number;
+  errors: string[];
+}
+
+export async function runSitemapSync(): Promise<SitemapSyncResult> {
   const errors: string[] = [];
   let upserted = 0;
 
-  try {
-    const sitemapUrl = await getSetting("sitemapUrl");
-    if (!sitemapUrl) {
-      res.status(400).json({
-        success: false,
-        message: "No sitemap URL configured. Go to Settings to add your sitemap URL.",
-        upserted: 0,
-        updated: 0,
-        errors: [],
-      });
-      return;
+  const sitemapUrl = await getSetting("sitemapUrl");
+  if (!sitemapUrl) {
+    return {
+      success: false,
+      message: "No sitemap URL configured. Go to Settings to add your sitemap URL.",
+      upserted: 0,
+      errors: [],
+    };
+  }
+
+  const entries = await parseSitemap(sitemapUrl);
+  if (entries.length === 0) {
+    return {
+      success: false,
+      message: "No URLs found in sitemap. Check that the URL is a valid XML sitemap.",
+      upserted: 0,
+      errors: ["No URLs found in sitemap"],
+    };
+  }
+
+  const sitemapOrigin = new URL(sitemapUrl).origin;
+
+  // Only track blog posts. Filters out news, resources, taxonomy pages,
+  // image assets, and other non-blog WordPress post types that the
+  // sitemap also lists.
+  const BLOG_PATH_RE = /\/blog\//i;
+
+  const rows: Array<{ url: string; lastUpdated: Date }> = [];
+  let skippedNonBlog = 0;
+  for (const entry of entries) {
+    const lastUpdated = entry.lastmod ? new Date(entry.lastmod) : new Date();
+    if (isNaN(lastUpdated.getTime())) {
+      errors.push(`Skipped ${entry.url}: invalid date "${entry.lastmod}"`);
+      continue;
     }
-
-    const entries = await parseSitemap(sitemapUrl);
-    if (entries.length === 0) {
-      res.json({
-        success: false,
-        message: "No URLs found in sitemap. Check that the URL is a valid XML sitemap.",
-        upserted: 0,
-        updated: 0,
-        errors: ["No URLs found in sitemap"],
-      });
-      return;
+    let url = entry.url;
+    if (url.startsWith("/")) {
+      url = sitemapOrigin + url;
+    } else if (!url.startsWith("http")) {
+      url = sitemapOrigin + "/" + url;
     }
-
-    // Resolve relative URLs against the sitemap origin
-    const sitemapOrigin = new URL(sitemapUrl).origin;
-
-    // Build valid rows
-    const rows: Array<{ url: string; lastUpdated: Date }> = [];
-    for (const entry of entries) {
-      const lastUpdated = entry.lastmod ? new Date(entry.lastmod) : new Date();
-      if (isNaN(lastUpdated.getTime())) {
-        errors.push(`Skipped ${entry.url}: invalid date "${entry.lastmod}"`);
-        continue;
-      }
-      let url = entry.url;
-      if (url.startsWith("/")) {
-        url = sitemapOrigin + url;
-      } else if (!url.startsWith("http")) {
-        url = sitemapOrigin + "/" + url;
-      }
-      rows.push({ url, lastUpdated });
+    if (!BLOG_PATH_RE.test(url)) {
+      skippedNonBlog++;
+      continue;
     }
+    rows.push({ url, lastUpdated });
+  }
+  console.log(`[sitemap] ${rows.length} blog URLs kept, ${skippedNonBlog} non-blog URLs skipped.`);
 
-    await db.delete(pagesTable);
+  // Update sitemap-owned fields in place. Rebuilding the table would erase
+  // editorial workflow state, review dates, and search-performance imports.
+  const existingPages = await db.select({
+    id: pagesTable.id,
+    url: pagesTable.url,
+    title: pagesTable.title,
+    wordCount: pagesTable.wordCount,
+    excerpt: pagesTable.excerpt,
+  }).from(pagesTable);
+  const canonicalizeSitemapUrl = (raw: string) => {
+    try {
+      const parsed = new URL(raw);
+      const host = parsed.hostname.replace(/^www\./, "").toLowerCase();
+      const path = parsed.pathname.replace(/\/+/g, "/").replace(/\/$/, "").toLowerCase();
+      return `${host}${path}`;
+    } catch {
+      return raw.toLowerCase().replace(/^https?:\/\//, "").replace(/\/$/, "");
+    }
+  };
+  const existingByUrl = new Map(
+    existingPages.map((page) => [canonicalizeSitemapUrl(page.url), page]),
+  );
 
-    const CHUNK_SIZE = 50;
-    console.log(`Processing ${rows.length} pages in chunks of ${CHUNK_SIZE}...`);
+  const CHUNK_SIZE = 50;
+  console.log(`Processing ${rows.length} pages in chunks of ${CHUNK_SIZE}...`);
 
-    for (let start = 0; start < rows.length; start += CHUNK_SIZE) {
-      const chunk = rows.slice(start, start + CHUNK_SIZE);
-      console.log(`  Chunk ${Math.floor(start / CHUNK_SIZE) + 1}: pages ${start + 1}-${start + chunk.length}`);
+  for (let start = 0; start < rows.length; start += CHUNK_SIZE) {
+    const chunk = rows.slice(start, start + CHUNK_SIZE);
+    console.log(`  Chunk ${Math.floor(start / CHUNK_SIZE) + 1}: pages ${start + 1}-${start + chunk.length}`);
 
-      const metaResults = await batchProcess(
-        chunk,
-        (row) => scrapePageMeta(row.url),
-        { concurrency: 3, retries: 1 },
-      );
+    const metaResults = await batchProcess(
+      chunk,
+      (row) => scrapePageMeta(row.url),
+      { concurrency: 3, retries: 1 },
+    );
 
-      const citationResults = await batchProcess(
-        chunk.map((row, i) => ({ row, meta: metaResults[i]! })),
-        ({ row, meta }) =>
-          scoreAiCitation(row.url, meta.title, meta.wordCount, meta.excerpt),
-        { concurrency: 3, retries: 2 },
-      );
+    const citationResults = await batchProcess(
+      chunk.map((row, i) => ({ row, meta: metaResults[i]! })),
+      ({ row, meta }) =>
+        scoreAiCitation(row.url, meta.title, meta.wordCount, meta.excerpt),
+      { concurrency: 3, retries: 2 },
+    );
 
-      for (let i = 0; i < chunk.length; i++) {
-        const row = chunk[i]!;
-        const meta = metaResults[i] ?? { title: null, excerpt: null, wordCount: 0 };
-        const citation = citationResults[i] ?? { score: 50, reason: "" };
-        try {
-          await db.insert(pagesTable).values({
+    for (let i = 0; i < chunk.length; i++) {
+      const row = chunk[i]!;
+      const meta = metaResults[i] ?? { title: null, excerpt: null, wordCount: 0 };
+      const citation = citationResults[i] ?? { score: 50, reason: "" };
+      try {
+        const existing = existingByUrl.get(canonicalizeSitemapUrl(row.url));
+        if (existing) {
+          await db.update(pagesTable).set({
+            url: row.url,
+            lastUpdated: row.lastUpdated,
+            title: meta.title ?? existing.title,
+            wordCount: meta.wordCount > 0 ? meta.wordCount : existing.wordCount,
+            excerpt: meta.excerpt ?? existing.excerpt,
+            aiCitationScore: citation.score,
+            aiCitationReason: citation.reason,
+          }).where(eq(pagesTable.id, existing.id));
+        } else {
+          const [inserted] = await db.insert(pagesTable).values({
             url: row.url,
             title: meta.title,
             lastUpdated: row.lastUpdated,
@@ -342,144 +388,34 @@ router.post("/sitemap", async (_req, res) => {
             excerpt: meta.excerpt,
             aiCitationScore: citation.score,
             aiCitationReason: citation.reason,
+          }).returning({
+            id: pagesTable.id,
+            url: pagesTable.url,
+            title: pagesTable.title,
+            wordCount: pagesTable.wordCount,
+            excerpt: pagesTable.excerpt,
           });
-          upserted++;
-        } catch (rowErr) {
-          errors.push(`Error inserting ${row.url}: ${String(rowErr)}`);
+          if (inserted) {
+            existingByUrl.set(canonicalizeSitemapUrl(row.url), inserted);
+          }
         }
-      }
-    }
-
-    await setSetting("lastSitemapSync", new Date().toISOString());
-
-    res.json({
-      success: true,
-      message: `Sync complete — ${upserted} pages imported with titles and AI citation scores.`,
-      upserted,
-      updated: 0,
-      errors: errors.slice(0, 10),
-    });
-  } catch (err) {
-    console.error("Sitemap sync error:", err);
-    res.status(500).json({
-      success: false,
-      message: `Sitemap sync failed: ${String(err)}`,
-      upserted,
-      updated: 0,
-      errors: [String(err)],
-    });
-  }
-});
-
-// POST /sync/gsc
-router.post("/gsc", async (_req, res) => {
-  const errors: string[] = [];
-  let updated = 0;
-
-  try {
-    const serviceAccountJson = await getSetting("gscServiceAccountJson");
-    const siteUrl = await getSetting("gscSiteUrl");
-
-    if (!serviceAccountJson || !siteUrl) {
-      res.status(400).json({
-        success: false,
-        message: "Google Search Console is not configured. Go to Settings to add your credentials.",
-        upserted: 0,
-        updated: 0,
-        errors: [],
-      });
-      return;
-    }
-
-    const end = dateStr(0);
-    const start30 = dateStr(30);
-    const start60 = dateStr(60);
-
-    const [current30, prev30] = await Promise.all([
-      fetchGscClicksByPage(serviceAccountJson, siteUrl, start30, end),
-      fetchGscClicksByPage(serviceAccountJson, siteUrl, start60, start30),
-    ]);
-
-    const allPages = new Set([...Object.keys(current30), ...Object.keys(prev30)]);
-
-    for (const pageUrl of allPages) {
-      try {
-        const clicks30d = current30[pageUrl] ?? 0;
-        const clicksPrev30d = prev30[pageUrl] ?? 0;
-
-        let urlPath = pageUrl;
-        try {
-          const parsed = new URL(pageUrl);
-          urlPath = parsed.pathname + (parsed.search || "");
-        } catch {}
-
-        const existingFull = await db
-          .select()
-          .from(pagesTable)
-          .where(eq(pagesTable.url, pageUrl))
-          .limit(1);
-        const existingPath =
-          existingFull.length === 0
-            ? await db
-                .select()
-                .from(pagesTable)
-                .where(eq(pagesTable.url, urlPath))
-                .limit(1)
-            : existingFull;
-
-        if (existingPath.length > 0) {
-          await db
-            .update(pagesTable)
-            .set({ clicks30d, clicksPrev30d })
-            .where(eq(pagesTable.id, existingPath[0].id));
-          updated++;
-        } else {
-          await db.insert(pagesTable).values({
-            url: urlPath,
-            lastUpdated: new Date(),
-            clicks30d,
-            clicksPrev30d,
-            wordCount: 0,
-          });
-          updated++;
-        }
+        upserted++;
       } catch (rowErr) {
-        errors.push(`Error for ${pageUrl}: ${String(rowErr)}`);
+        errors.push(`Error inserting ${row.url}: ${String(rowErr)}`);
       }
     }
-
-    await setSetting("lastGscSync", new Date().toISOString());
-
-    res.json({
-      success: true,
-      message: `GSC sync complete. Updated traffic data for ${updated} pages.`,
-      upserted: 0,
-      updated,
-      errors: errors.slice(0, 10),
-    });
-  } catch (err: any) {
-    console.error("GSC sync error:", err);
-    const msg = err?.message || String(err);
-    const code = err?.code || err?.status;
-    let friendly: string;
-    if (msg.includes("sufficient permission") || code === 403) {
-      friendly =
-        "Permission denied (403). You need to add your service account email as a user in Google Search Console → Settings → Users and permissions → Add user → Full. Then try again.";
-    } else if (msg.includes("invalid_grant") || msg.includes("unauthorized") || code === 401) {
-      friendly =
-        "Authentication failed. Make sure the service account JSON key is correct and the Search Console API is enabled in your Google Cloud project.";
-    } else {
-      friendly = `GSC sync failed: ${msg}`;
-    }
-    res.status(500).json({
-      success: false,
-      message: friendly,
-      upserted: 0,
-      updated,
-      errors: [friendly],
-    });
   }
-});
+
+  await setSetting("lastSitemapSync", new Date().toISOString());
+
+  return {
+    success: true,
+    message: `Sync complete — ${upserted} pages in sync (existing statuses preserved).`,
+    upserted,
+    errors: errors.slice(0, 10),
+  };
+
+}
 
 // POST /sync/rescore-ai — re-score AI citation, optionally filtered by timeline
 router.post("/rescore-ai", async (req, res) => {
@@ -551,7 +487,7 @@ router.post("/rescore-ai", async (req, res) => {
 });
 
 // POST /sync/fix-titles — resolve relative URLs and re-scrape missing titles
-router.post("/fix-titles", async (_req, res) => {
+router.post("/fix-titles", requireAdmin, async (_req, res) => {
   let updated = 0;
   try {
     const sitemapUrl = await getSetting("sitemapUrl");

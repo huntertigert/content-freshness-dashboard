@@ -10,4 +10,6 @@ import type { BatchStatusInputStatus } from "./batchStatusInputStatus";
 export interface BatchStatusInput {
   ids: number[];
   status: BatchStatusInputStatus;
+  /** Calendar date the selected pages were reviewed, required when status is refreshed. */
+  reviewedOn?: Date;
 }

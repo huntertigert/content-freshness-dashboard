@@ -2,6 +2,7 @@ import type { Page } from "@workspace/db";
 
 export type TriageStatus = "critical" | "review" | "healthy";
 export type TrafficTrend = "up" | "down" | "stable";
+export type PruneAction = "redirect" | "delete";
 
 export interface PageFreshnessData {
   id: number;
@@ -26,9 +27,19 @@ export interface PageFreshnessData {
   semrushVolume: number | null;
   semrushKd: number | null;
   semrushKeywordList: { keyword: string; position: number; volume: number; kd: number }[] | null;
+  gscTopKeyword: string | null;
+  gscTopPosition: number | null;
+  gscTopClicks: number | null;
+  gscKeywordList: { keyword: string; clicks: number; impressions: number; position: number; ctr: number }[] | null;
+  gscLastSync: Date | null;
   priorityScore: number;
   refreshRecommendations: string[];
   workflowStatus: string | null;
+  reviewedAt: Date | null;
+  nextReviewAt: Date | null;
+  pruneCandidate: boolean;
+  pruneReason: string | null;
+  pruneSuggestedAction: PruneAction | null;
 }
 
 export function calculateFreshness(page: Page): PageFreshnessData {
@@ -119,7 +130,12 @@ export function calculateFreshness(page: Page): PageFreshnessData {
     }
   }
 
-  const semrushKeywordList = page.semrushKeywordList ? JSON.parse(page.semrushKeywordList) : null;
+  const safeParse = <T,>(raw: string | null): T | null => {
+    if (!raw) return null;
+    try { return JSON.parse(raw) as T; } catch { return null; }
+  };
+  const semrushKeywordList = safeParse<{ keyword: string; position: number; volume: number; kd: number }[]>(page.semrushKeywordList);
+  const gscKeywordList = safeParse<{ keyword: string; clicks: number; impressions: number; position: number; ctr: number }[]>(page.gscKeywordList);
 
   const priorityScore = calculatePriorityScore({
     decayScore,
@@ -134,6 +150,16 @@ export function calculateFreshness(page: Page): PageFreshnessData {
     semrushKd: page.semrushKd,
   });
 
+  const prune = evaluatePrune({
+    daysSinceUpdate,
+    clicks30d: page.clicks30d,
+    clicksPrev30d: page.clicksPrev30d,
+    semrushTopPosition: page.semrushTopPosition,
+    semrushVolume: page.semrushVolume,
+    semrushKeywords: page.semrushKeywords,
+    aiCitationLikely,
+  });
+
   const refreshRecommendations = generateRecommendations({
     daysSinceUpdate,
     trafficTrend,
@@ -146,6 +172,7 @@ export function calculateFreshness(page: Page): PageFreshnessData {
     semrushTopPosition: page.semrushTopPosition,
     semrushKeywordList,
     semrushKd: page.semrushKd,
+    prune,
   });
 
   return {
@@ -171,10 +198,74 @@ export function calculateFreshness(page: Page): PageFreshnessData {
     semrushVolume: page.semrushVolume,
     semrushKd: page.semrushKd,
     semrushKeywordList,
+    gscTopKeyword: page.gscTopKeyword,
+    gscTopPosition: page.gscTopPosition,
+    gscTopClicks: page.gscTopClicks,
+    gscKeywordList,
+    gscLastSync: page.gscLastSync,
     priorityScore,
     refreshRecommendations,
     workflowStatus: page.workflowStatus,
+    reviewedAt: page.reviewedAt,
+    nextReviewAt: page.nextReviewAt,
+    pruneCandidate: prune.candidate,
+    pruneReason: prune.reason,
+    pruneSuggestedAction: prune.action,
   };
+}
+
+interface PruneInputs {
+  daysSinceUpdate: number;
+  clicks30d: number;
+  clicksPrev30d: number;
+  semrushTopPosition: number | null;
+  semrushVolume: number | null;
+  semrushKeywords: number | null;
+  aiCitationLikely: boolean;
+}
+
+interface PruneResult {
+  candidate: boolean;
+  reason: string | null;
+  action: PruneAction | null;
+}
+
+// Flags pages that are likely past their value and better pruned than refreshed.
+// Heuristic only — the dashboard cannot see backlinks, so prune candidates always
+// warrant a manual backlink check before removal.
+function evaluatePrune(input: PruneInputs): PruneResult {
+  const isOld = input.daysSinceUpdate > 365;
+  const noTraffic = input.clicks30d <= 3 && input.clicksPrev30d <= 3;
+
+  // Only assert "no valuable ranking" when we actually have SEMrush ranking data
+  // to judge. Absent data (e.g. SEMrush CSV not uploaded) is "unknown", not "weak"
+  // — flagging on missing data would produce false prune/delete recommendations.
+  const hasRankingData =
+    input.semrushTopPosition != null || input.semrushVolume != null;
+  const rankingIsWeak =
+    (input.semrushTopPosition == null || input.semrushTopPosition > 20) &&
+    (input.semrushVolume == null || input.semrushVolume < 100);
+  const noValuableRanking = hasRankingData && rankingIsWeak;
+
+  if (!(isOld && noTraffic && noValuableRanking)) {
+    return { candidate: false, reason: null, action: null };
+  }
+
+  const months = Math.floor(input.daysSinceUpdate / 30);
+  const hadFootprint =
+    (input.semrushKeywords != null && input.semrushKeywords > 0) ||
+    input.clicksPrev30d > 0;
+  // Keep (redirect/consolidate) anything with past footprint or citation-friendly
+  // structure; only suggest hard removal for pages with nothing to preserve.
+  const action: PruneAction = hadFootprint || input.aiCitationLikely ? "redirect" : "delete";
+
+  const base = `${months} months old with near-zero traffic and no ranking keywords`;
+  const reason =
+    action === "redirect"
+      ? `${base} — likely past its value. Consider a 301 redirect or consolidation into a relevant live page to preserve any link equity.`
+      : `${base} — likely dead weight. Consider removing it (return 410) rather than spending effort on a refresh.`;
+
+  return { candidate: true, reason, action };
 }
 
 interface PriorityInputs {
@@ -254,9 +345,19 @@ interface RecommendationInputs {
   semrushTopPosition: number | null;
   semrushKeywordList: { keyword: string; position: number; volume: number; kd: number }[] | null;
   semrushKd: number | null;
+  prune: PruneResult;
 }
 
 function generateRecommendations(input: RecommendationInputs): string[] {
+  // A prune candidate should not also be told to "do a full rewrite" — surface the
+  // prune guidance instead, with the backlink caveat the engine can't verify itself.
+  if (input.prune.candidate && input.prune.reason) {
+    return [
+      input.prune.reason,
+      "Before removing, confirm no valuable backlinks point to this URL — the dashboard cannot see links.",
+    ];
+  }
+
   const recs: string[] = [];
 
   if (input.daysSinceUpdate > 365) {

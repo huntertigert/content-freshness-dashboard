@@ -24,8 +24,14 @@ import type {
   CsvUploadResult,
   DashboardStats,
   HealthStatus,
+  MonthlyRefreshInput,
+  MonthlyRefreshResult,
   PageFreshness,
-  RescoreAiBody,
+  PageNextReviewInput,
+  PageNextReviewResult,
+  PageReviewedInput,
+  PageReviewedResult,
+  RescoreAiInput,
   SemrushUploadResult,
   Settings,
   SyncResult,
@@ -443,6 +449,92 @@ export const useUploadSemrushCsv = <
 };
 
 /**
+ * @summary Monthly refresh — crawl sitemap, enrich with SEMrush and GSC CSVs
+ */
+export const getMonthlyRefreshUrl = () => {
+  return `/api/pages/monthly-refresh`;
+};
+
+export const monthlyRefresh = async (
+  monthlyRefreshInput: MonthlyRefreshInput,
+  options?: RequestInit,
+): Promise<MonthlyRefreshResult> => {
+  return customFetch<MonthlyRefreshResult>(getMonthlyRefreshUrl(), {
+    ...options,
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...options?.headers },
+    body: JSON.stringify(monthlyRefreshInput),
+  });
+};
+
+export const getMonthlyRefreshMutationOptions = <
+  TError = ErrorType<unknown>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof monthlyRefresh>>,
+    TError,
+    { data: BodyType<MonthlyRefreshInput> },
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationOptions<
+  Awaited<ReturnType<typeof monthlyRefresh>>,
+  TError,
+  { data: BodyType<MonthlyRefreshInput> },
+  TContext
+> => {
+  const mutationKey = ["monthlyRefresh"];
+  const { mutation: mutationOptions, request: requestOptions } = options
+    ? options.mutation &&
+      "mutationKey" in options.mutation &&
+      options.mutation.mutationKey
+      ? options
+      : { ...options, mutation: { ...options.mutation, mutationKey } }
+    : { mutation: { mutationKey }, request: undefined };
+
+  const mutationFn: MutationFunction<
+    Awaited<ReturnType<typeof monthlyRefresh>>,
+    { data: BodyType<MonthlyRefreshInput> }
+  > = (props) => {
+    const { data } = props ?? {};
+
+    return monthlyRefresh(data, requestOptions);
+  };
+
+  return { mutationFn, ...mutationOptions };
+};
+
+export type MonthlyRefreshMutationResult = NonNullable<
+  Awaited<ReturnType<typeof monthlyRefresh>>
+>;
+export type MonthlyRefreshMutationBody = BodyType<MonthlyRefreshInput>;
+export type MonthlyRefreshMutationError = ErrorType<unknown>;
+
+/**
+ * @summary Monthly refresh — crawl sitemap, enrich with SEMrush and GSC CSVs
+ */
+export const useMonthlyRefresh = <
+  TError = ErrorType<unknown>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof monthlyRefresh>>,
+    TError,
+    { data: BodyType<MonthlyRefreshInput> },
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationResult<
+  Awaited<ReturnType<typeof monthlyRefresh>>,
+  TError,
+  { data: BodyType<MonthlyRefreshInput> },
+  TContext
+> => {
+  return useMutation(getMonthlyRefreshMutationOptions(options));
+};
+
+/**
  * @summary Update workflow status for multiple pages
  */
 export const getBatchUpdateStatusUrl = () => {
@@ -610,6 +702,180 @@ export const useDeletePage = <
   TContext
 > => {
   return useMutation(getDeletePageMutationOptions(options));
+};
+
+/**
+ * @summary Set the next review date for a page
+ */
+export const getUpdatePageNextReviewUrl = (id: number) => {
+  return `/api/pages/${id}/next-review`;
+};
+
+export const updatePageNextReview = async (
+  id: number,
+  pageNextReviewInput: PageNextReviewInput,
+  options?: RequestInit,
+): Promise<PageNextReviewResult> => {
+  return customFetch<PageNextReviewResult>(getUpdatePageNextReviewUrl(id), {
+    ...options,
+    method: "PATCH",
+    headers: { "Content-Type": "application/json", ...options?.headers },
+    body: JSON.stringify(pageNextReviewInput),
+  });
+};
+
+export const getUpdatePageNextReviewMutationOptions = <
+  TError = ErrorType<unknown>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof updatePageNextReview>>,
+    TError,
+    { id: number; data: BodyType<PageNextReviewInput> },
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationOptions<
+  Awaited<ReturnType<typeof updatePageNextReview>>,
+  TError,
+  { id: number; data: BodyType<PageNextReviewInput> },
+  TContext
+> => {
+  const mutationKey = ["updatePageNextReview"];
+  const { mutation: mutationOptions, request: requestOptions } = options
+    ? options.mutation &&
+      "mutationKey" in options.mutation &&
+      options.mutation.mutationKey
+      ? options
+      : { ...options, mutation: { ...options.mutation, mutationKey } }
+    : { mutation: { mutationKey }, request: undefined };
+
+  const mutationFn: MutationFunction<
+    Awaited<ReturnType<typeof updatePageNextReview>>,
+    { id: number; data: BodyType<PageNextReviewInput> }
+  > = (props) => {
+    const { id, data } = props ?? {};
+
+    return updatePageNextReview(id, data, requestOptions);
+  };
+
+  return { mutationFn, ...mutationOptions };
+};
+
+export type UpdatePageNextReviewMutationResult = NonNullable<
+  Awaited<ReturnType<typeof updatePageNextReview>>
+>;
+export type UpdatePageNextReviewMutationBody = BodyType<PageNextReviewInput>;
+export type UpdatePageNextReviewMutationError = ErrorType<unknown>;
+
+/**
+ * @summary Set the next review date for a page
+ */
+export const useUpdatePageNextReview = <
+  TError = ErrorType<unknown>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof updatePageNextReview>>,
+    TError,
+    { id: number; data: BodyType<PageNextReviewInput> },
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationResult<
+  Awaited<ReturnType<typeof updatePageNextReview>>,
+  TError,
+  { id: number; data: BodyType<PageNextReviewInput> },
+  TContext
+> => {
+  return useMutation(getUpdatePageNextReviewMutationOptions(options));
+};
+
+/**
+ * @summary Set the reviewed date for a page
+ */
+export const getUpdatePageReviewedUrl = (id: number) => {
+  return `/api/pages/${id}/reviewed`;
+};
+
+export const updatePageReviewed = async (
+  id: number,
+  pageReviewedInput: PageReviewedInput,
+  options?: RequestInit,
+): Promise<PageReviewedResult> => {
+  return customFetch<PageReviewedResult>(getUpdatePageReviewedUrl(id), {
+    ...options,
+    method: "PATCH",
+    headers: { "Content-Type": "application/json", ...options?.headers },
+    body: JSON.stringify(pageReviewedInput),
+  });
+};
+
+export const getUpdatePageReviewedMutationOptions = <
+  TError = ErrorType<unknown>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof updatePageReviewed>>,
+    TError,
+    { id: number; data: BodyType<PageReviewedInput> },
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationOptions<
+  Awaited<ReturnType<typeof updatePageReviewed>>,
+  TError,
+  { id: number; data: BodyType<PageReviewedInput> },
+  TContext
+> => {
+  const mutationKey = ["updatePageReviewed"];
+  const { mutation: mutationOptions, request: requestOptions } = options
+    ? options.mutation &&
+      "mutationKey" in options.mutation &&
+      options.mutation.mutationKey
+      ? options
+      : { ...options, mutation: { ...options.mutation, mutationKey } }
+    : { mutation: { mutationKey }, request: undefined };
+
+  const mutationFn: MutationFunction<
+    Awaited<ReturnType<typeof updatePageReviewed>>,
+    { id: number; data: BodyType<PageReviewedInput> }
+  > = (props) => {
+    const { id, data } = props ?? {};
+
+    return updatePageReviewed(id, data, requestOptions);
+  };
+
+  return { mutationFn, ...mutationOptions };
+};
+
+export type UpdatePageReviewedMutationResult = NonNullable<
+  Awaited<ReturnType<typeof updatePageReviewed>>
+>;
+export type UpdatePageReviewedMutationBody = BodyType<PageReviewedInput>;
+export type UpdatePageReviewedMutationError = ErrorType<unknown>;
+
+/**
+ * @summary Set the reviewed date for a page
+ */
+export const useUpdatePageReviewed = <
+  TError = ErrorType<unknown>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof updatePageReviewed>>,
+    TError,
+    { id: number; data: BodyType<PageReviewedInput> },
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationResult<
+  Awaited<ReturnType<typeof updatePageReviewed>>,
+  TError,
+  { id: number; data: BodyType<PageReviewedInput> },
+  TContext
+> => {
+  return useMutation(getUpdatePageReviewedMutationOptions(options));
 };
 
 /**
@@ -839,166 +1105,6 @@ export const useUpdateSettings = <
 };
 
 /**
- * @summary Crawl sitemap and sync pages
- */
-export const getSyncSitemapUrl = () => {
-  return `/api/sync/sitemap`;
-};
-
-export const syncSitemap = async (
-  options?: RequestInit,
-): Promise<SyncResult> => {
-  return customFetch<SyncResult>(getSyncSitemapUrl(), {
-    ...options,
-    method: "POST",
-  });
-};
-
-export const getSyncSitemapMutationOptions = <
-  TError = ErrorType<unknown>,
-  TContext = unknown,
->(options?: {
-  mutation?: UseMutationOptions<
-    Awaited<ReturnType<typeof syncSitemap>>,
-    TError,
-    void,
-    TContext
-  >;
-  request?: SecondParameter<typeof customFetch>;
-}): UseMutationOptions<
-  Awaited<ReturnType<typeof syncSitemap>>,
-  TError,
-  void,
-  TContext
-> => {
-  const mutationKey = ["syncSitemap"];
-  const { mutation: mutationOptions, request: requestOptions } = options
-    ? options.mutation &&
-      "mutationKey" in options.mutation &&
-      options.mutation.mutationKey
-      ? options
-      : { ...options, mutation: { ...options.mutation, mutationKey } }
-    : { mutation: { mutationKey }, request: undefined };
-
-  const mutationFn: MutationFunction<
-    Awaited<ReturnType<typeof syncSitemap>>,
-    void
-  > = () => {
-    return syncSitemap(requestOptions);
-  };
-
-  return { mutationFn, ...mutationOptions };
-};
-
-export type SyncSitemapMutationResult = NonNullable<
-  Awaited<ReturnType<typeof syncSitemap>>
->;
-
-export type SyncSitemapMutationError = ErrorType<unknown>;
-
-/**
- * @summary Crawl sitemap and sync pages
- */
-export const useSyncSitemap = <
-  TError = ErrorType<unknown>,
-  TContext = unknown,
->(options?: {
-  mutation?: UseMutationOptions<
-    Awaited<ReturnType<typeof syncSitemap>>,
-    TError,
-    void,
-    TContext
-  >;
-  request?: SecondParameter<typeof customFetch>;
-}): UseMutationResult<
-  Awaited<ReturnType<typeof syncSitemap>>,
-  TError,
-  void,
-  TContext
-> => {
-  return useMutation(getSyncSitemapMutationOptions(options));
-};
-
-/**
- * @summary Pull data from Google Search Console API
- */
-export const getSyncGscUrl = () => {
-  return `/api/sync/gsc`;
-};
-
-export const syncGsc = async (options?: RequestInit): Promise<SyncResult> => {
-  return customFetch<SyncResult>(getSyncGscUrl(), {
-    ...options,
-    method: "POST",
-  });
-};
-
-export const getSyncGscMutationOptions = <
-  TError = ErrorType<unknown>,
-  TContext = unknown,
->(options?: {
-  mutation?: UseMutationOptions<
-    Awaited<ReturnType<typeof syncGsc>>,
-    TError,
-    void,
-    TContext
-  >;
-  request?: SecondParameter<typeof customFetch>;
-}): UseMutationOptions<
-  Awaited<ReturnType<typeof syncGsc>>,
-  TError,
-  void,
-  TContext
-> => {
-  const mutationKey = ["syncGsc"];
-  const { mutation: mutationOptions, request: requestOptions } = options
-    ? options.mutation &&
-      "mutationKey" in options.mutation &&
-      options.mutation.mutationKey
-      ? options
-      : { ...options, mutation: { ...options.mutation, mutationKey } }
-    : { mutation: { mutationKey }, request: undefined };
-
-  const mutationFn: MutationFunction<
-    Awaited<ReturnType<typeof syncGsc>>,
-    void
-  > = () => {
-    return syncGsc(requestOptions);
-  };
-
-  return { mutationFn, ...mutationOptions };
-};
-
-export type SyncGscMutationResult = NonNullable<
-  Awaited<ReturnType<typeof syncGsc>>
->;
-
-export type SyncGscMutationError = ErrorType<unknown>;
-
-/**
- * @summary Pull data from Google Search Console API
- */
-export const useSyncGsc = <
-  TError = ErrorType<unknown>,
-  TContext = unknown,
->(options?: {
-  mutation?: UseMutationOptions<
-    Awaited<ReturnType<typeof syncGsc>>,
-    TError,
-    void,
-    TContext
-  >;
-  request?: SecondParameter<typeof customFetch>;
-}): UseMutationResult<
-  Awaited<ReturnType<typeof syncGsc>>,
-  TError,
-  void,
-  TContext
-> => {
-  return useMutation(getSyncGscMutationOptions(options));
-};
-
-/**
  * @summary Re-score AI citation likelihood for pages
  */
 export const getRescoreAiUrl = () => {
@@ -1006,14 +1112,14 @@ export const getRescoreAiUrl = () => {
 };
 
 export const rescoreAi = async (
-  rescoreAiBody: RescoreAiBody,
+  rescoreAiInput: RescoreAiInput,
   options?: RequestInit,
 ): Promise<SyncResult> => {
   return customFetch<SyncResult>(getRescoreAiUrl(), {
     ...options,
     method: "POST",
     headers: { "Content-Type": "application/json", ...options?.headers },
-    body: JSON.stringify(rescoreAiBody),
+    body: JSON.stringify(rescoreAiInput),
   });
 };
 
@@ -1024,14 +1130,14 @@ export const getRescoreAiMutationOptions = <
   mutation?: UseMutationOptions<
     Awaited<ReturnType<typeof rescoreAi>>,
     TError,
-    { data: BodyType<RescoreAiBody> },
+    { data: BodyType<RescoreAiInput> },
     TContext
   >;
   request?: SecondParameter<typeof customFetch>;
 }): UseMutationOptions<
   Awaited<ReturnType<typeof rescoreAi>>,
   TError,
-  { data: BodyType<RescoreAiBody> },
+  { data: BodyType<RescoreAiInput> },
   TContext
 > => {
   const mutationKey = ["rescoreAi"];
@@ -1045,7 +1151,7 @@ export const getRescoreAiMutationOptions = <
 
   const mutationFn: MutationFunction<
     Awaited<ReturnType<typeof rescoreAi>>,
-    { data: BodyType<RescoreAiBody> }
+    { data: BodyType<RescoreAiInput> }
   > = (props) => {
     const { data } = props ?? {};
 
@@ -1058,7 +1164,7 @@ export const getRescoreAiMutationOptions = <
 export type RescoreAiMutationResult = NonNullable<
   Awaited<ReturnType<typeof rescoreAi>>
 >;
-export type RescoreAiMutationBody = BodyType<RescoreAiBody>;
+export type RescoreAiMutationBody = BodyType<RescoreAiInput>;
 export type RescoreAiMutationError = ErrorType<unknown>;
 
 /**
@@ -1071,14 +1177,14 @@ export const useRescoreAi = <
   mutation?: UseMutationOptions<
     Awaited<ReturnType<typeof rescoreAi>>,
     TError,
-    { data: BodyType<RescoreAiBody> },
+    { data: BodyType<RescoreAiInput> },
     TContext
   >;
   request?: SecondParameter<typeof customFetch>;
 }): UseMutationResult<
   Awaited<ReturnType<typeof rescoreAi>>,
   TError,
-  { data: BodyType<RescoreAiBody> },
+  { data: BodyType<RescoreAiInput> },
   TContext
 > => {
   return useMutation(getRescoreAiMutationOptions(options));

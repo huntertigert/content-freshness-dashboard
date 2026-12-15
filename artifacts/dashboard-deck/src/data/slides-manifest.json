@@ -3,56 +3,64 @@
     "id": "a1b2c3d4-1111-4aaa-bbbb-000000000001",
     "position": 1,
     "filepath": "src/pages/slides/TitleSlide.tsx",
-    "title": "Content Freshness Dashboard",
-    "description": "Title slide introducing the Content Freshness Dashboard for SEO and AI Search.",
-    "speakerNotes": ""
+    "title": "The Content Rework Playbook",
+    "description": "Title slide framing the deck as a practical content-rework guide for product marketers.",
+    "speakerNotes": "Set the frame: this isn't a tool demo, it's our playbook for refreshing content.\n\n- One line: a prioritized worklist that tells us which blog content to refresh, why, and in what order.\n- Goal for today: everyone leaves knowing how to open it, read it, and act on it.\n- You don't need to understand the math behind the scores to use it."
   },
   {
     "id": "a1b2c3d4-2222-4aaa-bbbb-000000000002",
     "position": 2,
     "filepath": "src/pages/slides/ProblemSlide.tsx",
-    "title": "The Problem",
-    "description": "Content decay and the urgency created by AI search.",
-    "speakerNotes": ""
+    "title": "Why We Rework",
+    "description": "The case for prioritizing reworks: silent content decay plus the rise of AI search.",
+    "speakerNotes": "Open with the core problem: content decays silently.\n\n- A post that ranked great a year ago slowly slips - Google favors fresh, current pages.\n- AI answer engines (ChatGPT, Google AI overviews) pull from the clearest, most up-to-date pages.\n- We can't manually re-read hundreds of posts to find the weak ones.\n- That's the job this dashboard does for us, automatically, every month."
   },
   {
     "id": "a1b2c3d4-3333-4aaa-bbbb-000000000003",
     "position": 3,
     "filepath": "src/pages/slides/OverviewSlide.tsx",
-    "title": "Dashboard Overview",
-    "description": "Full dashboard screenshot showing stats, freshness loop, and data table.",
-    "speakerNotes": ""
+    "title": "Your Ranked Worklist",
+    "description": "Dashboard screenshot framed as a pre-ranked worklist of pages to rework.",
+    "speakerNotes": "This is the screen you'll live in. Frame it as a to-do list, not a report.\n\n- Every page is already scored and ranked - the analysis is done for you.\n- The whole workflow: open it, start at the top, work down.\n- Each row tells you how urgent a refresh is and why.\n- Next few slides explain what the numbers mean."
+  },
+  {
+    "id": "a1b2c3d4-8888-4aaa-bbbb-000000000008",
+    "position": 4,
+    "filepath": "src/pages/slides/ScoringSlide.tsx",
+    "title": "Freshness & Decay",
+    "description": "Explains the Freshness Score (time-based bands) and Decay Score (100 - freshness plus penalties) in marketer terms.",
+    "speakerNotes": "These two are the engine of the whole system - our most reliable, data-backed signals.\n\n- Freshness (0-100): how current the page looks, driven mostly by time since last meaningful update. Recently updated = high; untouched a year = low. Think shelf-life.\n- Decay (0-100): the flip side - how much it has slipped, worse when it's also losing traffic.\n- Decay is the single biggest driver of priority, because a rework directly repairs it.\n- Rule of thumb: past 90 days it's drifting, past a year it's costing us."
   },
   {
     "id": "a1b2c3d4-4444-4aaa-bbbb-000000000004",
-    "position": 4,
-    "filepath": "src/pages/slides/FeaturesSlide.tsx",
-    "title": "Key Capabilities",
-    "description": "Six core features: Priority Score, AI Citation, Freshness Loop, Triage, Keywords, Recommendations.",
-    "speakerNotes": ""
-  },
-  {
-    "id": "a1b2c3d4-5555-4aaa-bbbb-000000000005",
     "position": 5,
-    "filepath": "src/pages/slides/WorkflowSlide.tsx",
-    "title": "From Data to Action",
-    "description": "Four-step workflow: Import, Analyze, Triage, Execute with batch actions.",
-    "speakerNotes": ""
+    "filepath": "src/pages/slides/FeaturesSlide.tsx",
+    "title": "Priority Score",
+    "description": "Explains the Priority Score as the master ranking of what to rework first, with max points per factor.",
+    "speakerNotes": "This is the one number they'll actually act on - lead with it.\n\n- Priority Score (0-100) blends everything into one master ranking.\n- Sort by it, work top-down. That's the entire workflow.\n- Decay carries the most weight (35) because it's what reworks fix; traffic and keyword value answer 'is this worth the effort.'\n- You don't optimize the score by hand - you just follow it."
   },
   {
     "id": "a1b2c3d4-6666-4aaa-bbbb-000000000006",
     "position": 6,
     "filepath": "src/pages/slides/DataSlide.tsx",
-    "title": "Data Sources & Scoring",
-    "description": "Data integrations (GSC, SEMrush, CSV, Sitemap) and priority score formula breakdown.",
-    "speakerNotes": ""
+    "title": "The Supporting Signals",
+    "description": "Explains AI Citation, Keyword Opportunity, Traffic Trend, Triage Status, Content Depth, and Refresh Recommendations.",
+    "speakerNotes": "Frame these as the 'why' behind a page's rank, not separate to-dos.\n\n- Traffic Trend: gaining or bleeding visits - a high-traffic page that's declining jumps the queue.\n- Keyword Opportunity: valuable, winnable search terms (high volume, near page one) = bigger prize.\n- AI Citation Likelihood (0-100): our prediction of whether AI engines would quote the page - the forward-looking bet.\n- Content Depth: is the page thin for how competitive its topic is.\n- Refresh Recommendations: the specific 'do this' notes per page.\n- Calibration line: hard data drives the ranking; the AI score adds direction."
+  },
+  {
+    "id": "a1b2c3d4-5555-4aaa-bbbb-000000000005",
+    "position": 7,
+    "filepath": "src/pages/slides/WorkflowSlide.tsx",
+    "title": "Your Rework Loop",
+    "description": "The four-step monthly rework loop: Find, Understand, Rework, Track.",
+    "speakerNotes": "Make it a habit, not a one-off project.\n\n- Find: open the worklist, start at the top.\n- Understand: read the signals and recommendations to see why it ranked.\n- Rework: make the specific edits suggested.\n- Track: check back next month to watch the scores recover.\n- Monthly cadence - the data refreshes each cycle."
   },
   {
     "id": "a1b2c3d4-7777-4aaa-bbbb-000000000007",
-    "position": 7,
+    "position": 8,
     "filepath": "src/pages/slides/ClosingSlide.tsx",
-    "title": "Take Control",
-    "description": "Closing slide with key value propositions.",
-    "speakerNotes": ""
+    "title": "Start Today",
+    "description": "Closing call to action: open the dashboard, sort by priority, start reworking.",
+    "speakerNotes": "Close with the simplest possible ask.\n\n- The dashboard does the analysis; your job is four steps.\n- Open the worklist, sort by priority, follow the recommendations, check back next month.\n- Pick your top one or two pages and start this week."
   }
 ]

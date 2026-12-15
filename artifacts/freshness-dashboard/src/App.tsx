@@ -1,11 +1,13 @@
 import { useEffect, useRef } from "react";
 import { Switch, Route, Redirect, useLocation, Router as WouterRouter } from "wouter";
 import { QueryClient, QueryClientProvider, useQueryClient } from "@tanstack/react-query";
-import { ClerkProvider, SignIn, Show, useClerk, useUser } from "@clerk/react";
+import { ClerkProvider, SignIn, Show, useClerk, useUser, useAuth } from "@clerk/react";
+import { setAuthTokenGetter } from "@workspace/api-client-react";
 import { Toaster } from "@/components/ui/toaster";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import Dashboard from "@/pages/Dashboard";
 import NotFound from "@/pages/not-found";
+import { LoadingScreen } from "@/components/LoadingScreen";
 
 const clerkPubKey = import.meta.env.VITE_CLERK_PUBLISHABLE_KEY;
 const clerkProxyUrl = import.meta.env.VITE_CLERK_PROXY_URL;
@@ -36,22 +38,18 @@ function DomainGate({ children }: { children: React.ReactNode }) {
   const { user, isLoaded } = useUser();
 
   if (!isLoaded) {
-    return (
-      <div className="min-h-screen bg-gray-950 flex items-center justify-center">
-        <div className="animate-spin w-8 h-8 border-2 border-emerald-500 border-t-transparent rounded-full" />
-      </div>
-    );
+    return <LoadingScreen />;
   }
 
   const email = user?.primaryEmailAddress?.emailAddress;
   const domain = email?.split("@")[1]?.toLowerCase();
-  const allowed = domain && ALLOWED_DOMAINS.includes(domain);
+  const allowed = !email || (domain && ALLOWED_DOMAINS.includes(domain));
 
   if (!allowed) {
     return (
       <div className="min-h-screen bg-gray-950 flex items-center justify-center">
         <div className="bg-gray-900 border border-red-500/30 rounded-xl p-8 max-w-md text-center">
-          <div className="text-red-400 text-4xl mb-4">⛔</div>
+          <div className="text-red-400 text-4xl mb-4">&#9940;</div>
           <h2 className="text-xl font-bold text-white mb-2">Access Restricted</h2>
           <p className="text-gray-400 mb-4">
             This dashboard is only available to <span className="text-white font-medium">@alkami.com</span> and{" "}
@@ -80,6 +78,17 @@ function SignInPage() {
       <SignIn routing="path" path={`${basePath}/sign-in`} />
     </div>
   );
+}
+
+function ApiAuthBridge() {
+  const { getToken } = useAuth();
+
+  useEffect(() => {
+    setAuthTokenGetter(() => getToken());
+    return () => setAuthTokenGetter(null);
+  }, [getToken]);
+
+  return null;
 }
 
 function ClerkQueryClientCacheInvalidator() {
@@ -127,6 +136,7 @@ function ClerkProviderWithRoutes() {
       routerReplace={(to) => setLocation(stripBase(to), { replace: true })}
     >
       <QueryClientProvider client={queryClient}>
+        <ApiAuthBridge />
         <ClerkQueryClientCacheInvalidator />
         <TooltipProvider>
           <Switch>

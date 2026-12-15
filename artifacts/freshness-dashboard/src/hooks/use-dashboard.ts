@@ -6,6 +6,8 @@ import {
   useUploadSemrushCsv,
   useDeletePage,
   useBatchUpdateStatus,
+  useUpdatePageNextReview,
+  useUpdatePageReviewed,
   getGetPagesQueryKey,
   getGetStatsQueryKey
 } from "@workspace/api-client-react";
@@ -99,9 +101,12 @@ export function useDashboardMutations() {
           refreshed: "Refreshed",
         };
         const label = data.status ? statusLabels[data.status] || data.status : "Cleared";
+        const updatedCount = `${data.updated} page${data.updated > 1 ? "s" : ""}`;
         toast({
           title: "Status Updated",
-          description: `${data.updated} page${data.updated > 1 ? "s" : ""} marked as "${label}".`,
+          description: data.status === "refreshed"
+            ? `${updatedCount} marked as "${label}". Review dates recorded; next review is scheduled six months after the selected date.`
+            : `${updatedCount} marked as "${label}".`,
         });
       },
       onError: () => {
@@ -114,10 +119,50 @@ export function useDashboardMutations() {
     }
   });
 
+  const nextReviewMutation = useUpdatePageNextReview({
+    mutation: {
+      onSuccess: () => {
+        queryClient.invalidateQueries({ queryKey: getGetPagesQueryKey() });
+        toast({
+          title: "Next review scheduled",
+          description: "The next review date has been saved.",
+        });
+      },
+      onError: () => {
+        toast({
+          title: "Update Failed",
+          description: "Could not save the next review date.",
+          variant: "destructive",
+        });
+      }
+    }
+  });
+
+  const reviewedMutation = useUpdatePageReviewed({
+    mutation: {
+      onSuccess: () => {
+        queryClient.invalidateQueries({ queryKey: getGetPagesQueryKey() });
+        toast({
+          title: "Reviewed date updated",
+          description: "The next review date has been moved six months after the selected date.",
+        });
+      },
+      onError: () => {
+        toast({
+          title: "Update Failed",
+          description: "Could not save the reviewed date.",
+          variant: "destructive",
+        });
+      }
+    }
+  });
+
   return {
     uploadCsv: uploadCsvMutation,
     uploadSemrushCsv: uploadSemrushCsvMutation,
     deletePage: deletePageMutation,
-    batchStatus: batchStatusMutation
+    batchStatus: batchStatusMutation,
+    nextReview: nextReviewMutation,
+    reviewed: reviewedMutation
   };
 }

@@ -6,10 +6,10 @@
  * OpenAPI spec version: 0.1.0
  */
 
-export type RescoreAiBodyDateFilter =
-  (typeof RescoreAiBodyDateFilter)[keyof typeof RescoreAiBodyDateFilter];
+export type RescoreAiInputDateFilter =
+  (typeof RescoreAiInputDateFilter)[keyof typeof RescoreAiInputDateFilter];
 
-export const RescoreAiBodyDateFilter = {
+export const RescoreAiInputDateFilter = {
   "1m": "1m",
   "3m": "3m",
   "6m": "6m",
