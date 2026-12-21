@@ -2,7 +2,7 @@ import type { IncomingMessage, ServerResponse } from "http";
 import app from "../artifacts/api-server/src/app";
 import { bootstrap } from "../artifacts/api-server/src/bootstrap";
 
-// Vercel runs this file as a serverless function for every /api/* request.
+// Vercel runs the bundled api/[...route].js for every /api/* request.
 // bootstrap() is idempotent, so calling it on each cold start is safe.
 void bootstrap();
 
