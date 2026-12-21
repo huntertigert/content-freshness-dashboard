@@ -178,7 +178,8 @@ async function scoreAiCitation(
   title: string | null,
   wordCount: number,
   excerpt: string | null,
-): Promise<CitationResult> {
+): Promise<CitationResult | null> {
+  if (!anthropic) return null;
   const prompt = `You are an SEO expert. Analyze whether AI assistants (Claude, ChatGPT, Gemini) would likely cite this page.
 
 URL: ${url}
@@ -243,6 +244,12 @@ REASON: <one sentence>`;
 
   console.warn("AI citation parse fail for", url, ":", raw.slice(0, 100));
   return { score: 50, reason: "Could not parse AI response" };
+}
+
+function citationFields(citation: CitationResult | null) {
+  return citation
+    ? { aiCitationScore: citation.score, aiCitationReason: citation.reason }
+    : {};
 }
 
 // ─── Routes ───────────────────────────────────────────────────────────────────
@@ -370,7 +377,7 @@ export async function runSitemapSync(): Promise<SitemapSyncResult> {
     for (let i = 0; i < chunk.length; i++) {
       const row = chunk[i]!;
       const meta = metaResults[i] ?? { title: null, excerpt: null, wordCount: 0 };
-      const citation = citationResults[i] ?? { score: 50, reason: "" };
+      const citation = citationResults[i] ?? null;
       try {
         const existing = existingByUrl.get(canonicalizeSitemapUrl(row.url));
         if (existing) {
@@ -380,8 +387,7 @@ export async function runSitemapSync(): Promise<SitemapSyncResult> {
             title: meta.title ?? existing.title,
             wordCount: meta.wordCount > 0 ? meta.wordCount : existing.wordCount,
             excerpt: meta.excerpt ?? existing.excerpt,
-            aiCitationScore: citation.score,
-            aiCitationReason: citation.reason,
+            ...citationFields(citation),
           }).where(eq(pagesTable.id, existing.id));
         } else {
           const [inserted] = await db.insert(pagesTable).values({
@@ -392,8 +398,7 @@ export async function runSitemapSync(): Promise<SitemapSyncResult> {
             clicksPrev30d: 0,
             wordCount: meta.wordCount,
             excerpt: meta.excerpt,
-            aiCitationScore: citation.score,
-            aiCitationReason: citation.reason,
+            ...citationFields(citation),
           }).returning({
             id: pagesTable.id,
             url: pagesTable.url,
@@ -426,6 +431,10 @@ export async function runSitemapSync(): Promise<SitemapSyncResult> {
 // POST /sync/rescore-ai — re-score AI citation, optionally filtered by timeline
 router.post("/rescore-ai", async (req, res) => {
   let updated = 0;
+  if (!anthropic) {
+    res.status(400).json({ success: false, error: "AI scoring is not configured: set ANTHROPIC_API_KEY." });
+    return;
+  }
   const errors: string[] = [];
 
   try {
@@ -462,6 +471,7 @@ router.post("/rescore-ai", async (req, res) => {
             page.wordCount,
             page.excerpt,
           );
+          if (!result) return null;
           await db
             .update(pagesTable)
             .set({ aiCitationScore: result.score, aiCitationReason: result.reason })
