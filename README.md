@@ -1,4 +1,4 @@
-# ContentPulse — Content Freshness Dashboard
+# Content Freshness Dashboard
 
 A full-stack content freshness tracking dashboard built for SEO teams and content managers. Monitor content decay, prioritize updates, and optimize your pages for AI Search Generation (GEO).
 
@@ -34,7 +34,7 @@ A full-stack content freshness tracking dashboard built for SEO teams and conten
 ## Project Structure
 
 ```
-ContentPulse/
+content-freshness-dashboard/
 ├── artifacts/
 │   ├── api-server/          # Express API server
 │   │   ├── src/
@@ -72,8 +72,8 @@ ContentPulse/
 
 1. **Clone the repository**
    ```bash
-   git clone https://github.com/huntertigert/ContentPulse.git
-   cd ContentPulse
+   git clone https://github.com/huntertigert/content-freshness-dashboard.git
+   cd content-freshness-dashboard
    ```
 
 2. **Install dependencies**
