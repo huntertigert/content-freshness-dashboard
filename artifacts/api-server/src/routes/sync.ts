@@ -195,10 +195,10 @@ Respond ONLY with this exact format, nothing else:
 SCORE: <number>
 REASON: <one sentence>`;
 
-  // Thinking cannot be turned off on this model, and its tokens count toward
+  // Haiku 5.5 thinks by default, and thinking tokens count toward
   // max_tokens, so leave room for it. Low effort keeps the cost down.
   const response = await anthropic.messages.create({
-    model: "claude-opus-5-5",
+    model: "claude-haiku-5-5",
     max_tokens: 1024,
     output_config: { effort: "low" },
     messages: [{ role: "user", content: prompt }],
