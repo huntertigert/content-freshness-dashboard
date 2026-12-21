@@ -1,8 +1,8 @@
 import { Router, type IRouter } from "express";
 import { db, pagesTable } from "@workspace/db";
 import { eq, gte, sql } from "drizzle-orm";
-import { openai } from "@workspace/integrations-openai-ai-server";
-import { batchProcess } from "@workspace/integrations-openai-ai-server/batch";
+import { anthropic } from "@workspace/integrations-claude-ai-server";
+import { batchProcess } from "@workspace/integrations-claude-ai-server/batch";
 import { getAllSettings, getSetting, setSetting } from "./settings.js";
 import { requireAdmin } from "../middlewares/requireAdmin.js";
 
@@ -179,7 +179,7 @@ async function scoreAiCitation(
   wordCount: number,
   excerpt: string | null,
 ): Promise<CitationResult> {
-  const prompt = `You are an SEO expert. Analyze whether AI assistants (ChatGPT, Claude, Gemini) would likely cite this page.
+  const prompt = `You are an SEO expert. Analyze whether AI assistants (Claude, ChatGPT, Gemini) would likely cite this page.
 
 URL: ${url}
 Title: ${title || "(unknown)"}
@@ -195,13 +195,19 @@ Respond ONLY with this exact format, nothing else:
 SCORE: <number>
 REASON: <one sentence>`;
 
-  const response = await openai.chat.completions.create({
-    model: "gpt-4o-mini",
-    max_completion_tokens: 100,
+  // Thinking cannot be turned off on this model, and its tokens count toward
+  // max_tokens, so leave room for it. Low effort keeps the cost down.
+  const response = await anthropic.messages.create({
+    model: "claude-opus-5-5",
+    max_tokens: 1024,
+    output_config: { effort: "low" },
     messages: [{ role: "user", content: prompt }],
   });
 
-  const raw = response.choices[0]?.message?.content?.trim() ?? "";
+  const raw = response.content
+    .map((block) => (block.type === "text" ? block.text : ""))
+    .join("")
+    .trim();
 
   // Parse SCORE/REASON format
   const scoreMatch = raw.match(/SCORE:\s*(\d+)/i);

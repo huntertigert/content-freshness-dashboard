@@ -9,18 +9,19 @@ import pRetry, { AbortError } from "p-retry";
  *
  * USAGE:
  * ```typescript
- * import { batchProcess } from "@workspace/integrations-openai-ai-server/batch";
- * import { openai } from "@workspace/integrations-openai-ai-server";
+ * import { batchProcess } from "@workspace/integrations-claude-ai-server/batch";
+ * import { anthropic } from "@workspace/integrations-claude-ai-server";
  *
  * const results = await batchProcess(
  *   artworks,
  *   async (artwork) => {
- *     const response = await openai.chat.completions.create({
- *       model: "gpt-5.2",
+ *     const response = await anthropic.messages.create({
+ *       model: "claude-opus-5-5",
+ *       max_tokens: 1024,
  *       messages: [{ role: "user", content: `Categorize: ${artwork.name}` }],
- *       response_format: { type: "json_object" },
+ *       
  *     });
- *     return JSON.parse(response.choices[0]?.message?.content || "{}");
+ *     return JSON.parse(response.content.map((b) => (b.type === "text" ? b.text : "")).join("") || "{}");
  *   },
  *   { concurrency: 2, retries: 5 }
  * );

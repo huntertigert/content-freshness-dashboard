@@ -8,7 +8,7 @@ A full-stack content freshness tracking dashboard built for SEO teams and conten
 
 - **Freshness Loop** — Visual progress bar showing the percentage of your site that's been updated within 90 days
 - **Priority Score** — Weighted composite score (0–100) combining decay rate, traffic value, traffic trends, keyword opportunity, AI citation likelihood, and content depth — one number that tells you what to work on first
-- **AI Citation Prediction** — Real GPT-4o-mini scoring that predicts whether AI assistants (ChatGPT, Claude, Gemini) are likely to cite each page, with a reason for each score
+- **AI Citation Prediction** — Real Claude (Opus 5.5) scoring that predicts whether AI assistants (ChatGPT, Claude, Gemini) are likely to cite each page, with a reason for each score
 - **Decay Score & Triage** — Automatic classification of every page as Critical, Needs Review, or Healthy based on content age and traffic trends
 - **Refresh Recommendations** — Per-page actionable advice based on content age, traffic drops, word count, keyword positions, and AI citation risk
 - **Batch Actions** — Multi-select pages and assign workflow status (Queued, In Progress, Refreshed), or export selected pages as CSV
@@ -26,7 +26,7 @@ A full-stack content freshness tracking dashboard built for SEO teams and conten
 | Backend | Express 5, TypeScript |
 | Database | PostgreSQL (e.g. Neon), Drizzle ORM |
 | Auth | Clerk (Google OAuth) |
-| AI | OpenAI GPT-4o-mini |
+| AI | Claude (`claude-opus-5-5`) via the Anthropic API |
 | API | OpenAPI spec, Orval codegen, Zod validation |
 | Monorepo | pnpm workspaces |
 | Hosting | Vercel (static frontend + `/api` serverless function) |
@@ -87,9 +87,7 @@ content-freshness-dashboard/
    CLERK_SECRET_KEY=your_clerk_secret_key
    CLERK_PUBLISHABLE_KEY=your_clerk_publishable_key
    VITE_CLERK_PUBLISHABLE_KEY=your_clerk_publishable_key
-   OPENAI_API_KEY=your_openai_api_key
-   # Optional: defaults to https://api.openai.com/v1
-   # OPENAI_BASE_URL=https://api.openai.com/v1
+   ANTHROPIC_API_KEY=your_anthropic_api_key
    ```
 
 4. **Push the database schema**
